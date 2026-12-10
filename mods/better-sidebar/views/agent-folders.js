@@ -112,6 +112,20 @@ export function resolveFolderColor(color, theme) {
     : theme.muted;
 }
 
+export function stackedPrograms(members, max = 3) {
+  const items = [];
+  const seen = new Set();
+  for (const { program } of members) {
+    if (items.length >= max) break;
+    const key = program?.key || program?.icon || "";
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(program);
+  }
+  if (items.length === 1) items.push(items[0]);
+  return items;
+}
+
 // The folder row says the path, so its rows go without it.
 export const stripFolder = (name, path) =>
   path && typeof name === "string" && name.startsWith(`${path}/`) ? name.slice(path.length + 1) : name;

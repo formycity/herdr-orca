@@ -30,6 +30,7 @@ import {
   entryAgents,
   folderColor,
   resolveFolderColor,
+  stackedPrograms,
   readFolds,
   writeFolds,
   stripFolder,
@@ -378,7 +379,7 @@ export class Agents {
     const on = k.address === shown;
     return h_flex()
       .id(`sub-${k.address}`)
-      .pl(nested ? 59 : 39)
+      .pl(nested ? 55 : 39)
       .pr(8)
       .rounded(8)
       .h(26)
@@ -659,7 +660,7 @@ export class Agents {
           agentRows(entry.agent, null);
           continue;
         }
-        rows.push({ height: SIZE.row, draw: () => this.folderRow(entry, group, view, t) });
+        rows.push({ height: 30, draw: () => this.folderRow(entry, group, view, t) });
         if (entry.folded) continue;
         for (const agent of entry.members) agentRows(agent, entry.path);
       }
@@ -716,39 +717,82 @@ export class Agents {
       );
   }
 
-  // A folder's agents in one section: chevron, folder, path, how many, newest change and,
-  // folded, the section's state. Folded over the focused agent, it shows where focus is.
+  // Draw the newest program last so it sits on top of the stack.
+  folderIcons(members, chipBg, t) {
+    const items = stackedPrograms(members);
+    const stack = div().relative().h(18).w(18 + (items.length - 1) * 7).flex_none();
+    for (let i = items.length - 1; i >= 0; i--) {
+      stack.child(
+        h_flex()
+          .absolute()
+          .left(i * 7)
+          .top(0)
+          .size(18)
+          .rounded(5)
+          .bg(chipBg)
+          .border_1()
+          .border_color(chipBg)
+          .items_center()
+          .justify_center()
+          .child(icon(items[i], 14, t.foreground) ?? Icon("bot", 13).text_color(t.muted)),
+      );
+    }
+    return stack;
+  }
+
   folderRow(entry, group, view, t) {
-    const color = resolveFolderColor(folderColor(view.folderGroups, entry.path), t);
+    const dotColor = resolveFolderColor(folderColor(view.folderGroups, entry.path), t);
     const holdsFocus = entry.folded && entry.members.some(
       (a) => a.focused || (view.shown && view.tree(a.address).some((s) => s.t.address === view.shown)),
     );
-    const status = entry.folded ? group.status : null;
+    const status = group.status ?? "idle";
+    const isIdle = status === "idle";
     return h_flex()
       .id(`agf-${entry.key}`)
-      .h(SIZE.row)
+      .h(30)
       .flex_none()
       .px(8)
-      .gap(6)
+      .gap(9)
       .items_center()
       .rounded(8)
-      .text_size(12.5)
+      .text_size(TEXT.body)
       .cursor_pointer()
       .when(holdsFocus, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .tooltip(entry.path)
       .on_click((_e, cx) => this.toggleFolderFold(entry, cx))
-      .child(Icon(entry.folded ? "chevron-right" : "chevron-down", 12).text_color(t.dim))
-      .child(Icon("folder", 14).text_color(color))
-      .child(div().min_w(0).truncate().text_color(t.muted).child(entry.path))
-      .child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(String(entry.members.length)))
+      .child(this.folderIcons(entry.members, holdsFocus ? t.selected : t.chrome, t))
+      .child(
+        h_flex()
+          .min_w(0)
+          .gap(5)
+          .items_center()
+          .when(dotColor !== t.muted, (el) =>
+            el.child(div().size(6).rounded_full().flex_none().bg(dotColor)),
+          )
+          .child(div().min_w(0).truncate().text_color(isIdle && !holdsFocus ? t.muted : t.foreground).child(entry.path))
+          .child(
+            h_flex()
+              .flex_none()
+              .h(16)
+              .px(5)
+              .gap(2)
+              .items_center()
+              .rounded(8)
+              .bg(t.hover)
+              .text_size(TEXT.badge)
+              .text_color(t.muted)
+              .child(String(entry.members.length))
+              .child(Icon(entry.folded ? "chevron-right" : "chevron-down", 10).text_color(t.dim)),
+          ),
+      )
       .child(div().flex_1())
       .when(Boolean(entry.since), (el) =>
         el.child(
           div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(view.now - entry.since)),
         ),
       )
-      .when(Boolean(status), (el) => el.child(this.status(t, { status }, true)));
+      .child(this.status(t, { status }, true));
   }
 
   agentRow(a, subs, view, t, folder = null) {
@@ -759,7 +803,7 @@ export class Agents {
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
     return h_flex()
       .id(`ag-${a.address}`)
-      .pl(folder ? 28 : 8)
+      .pl(folder ? 24 : 8)
       .pr(8)
       .h(30)
       .flex_none()

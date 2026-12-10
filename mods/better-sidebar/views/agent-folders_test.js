@@ -2,6 +2,7 @@ import {
   folderEntries,
   folderColor,
   resolveFolderColor,
+  stackedPrograms,
   defaultFolded,
   isFolded,
   foldKey,
@@ -119,4 +120,26 @@ Deno.test("rows inside a folder drop its path", () => {
   equal(stripFolder("work/api/x", "work/api"), "x");
   equal(stripFolder("workbench", "work"), "workbench");
   equal(stripFolder("work", "work"), "work");
+});
+
+Deno.test("the icon stack takes up to three distinct programs in newest-first order", () => {
+  const codex = { key: "codex", icon: "codex.svg" };
+  const claude = { icon: "claude.svg" };
+  const gemini = { key: "gemini" };
+  const members = [
+    codex, { key: "codex", icon: "other.svg" }, claude, { ...claude }, gemini, { key: "extra" },
+  ].map((program) => ({ program }));
+  equal(stackedPrograms(members), [codex, claude, gemini]);
+  equal(stackedPrograms(members, 2), [codex, claude]);
+});
+
+Deno.test("the icon stack repeats a program when all members use it", () => {
+  const program = { key: "codex", icon: "codex.svg" };
+  equal(stackedPrograms([{ program }, { program }, { program }]), [program, program]);
+});
+
+Deno.test("missing programs leave slots for fallback icons", () => {
+  const stack = stackedPrograms([{}, {}]);
+  equal(stack.length, 2);
+  equal(stack.every((program) => program === undefined), true);
 });
