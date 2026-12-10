@@ -5,6 +5,8 @@ This mod is Better Sidebar 3.0.0 from [munza/herdr-mods](https://github.com/munz
 
 Modified files:
 
+- `views/spaces.js` and `views/spaces-scroll.js` keep Spaces scrolling, thumb
+  dragging, active-row reveal and the collapsed width aligned with the current zoom.
 - `views/agents.js` and `views/row-window.js`: build only nearby Agents rows, with
   overscan and a draggable scrollbar. Ordering, group folds and row controls remain available.
 - `views/spaces.js` and `views/render-panes.js`: reuse the existing Git check's pane snapshot

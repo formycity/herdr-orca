@@ -11,6 +11,7 @@ import {
   closeOverlay,
   hc,
   theme,
+  settings,
   shared,
   setShared,
   watchFolder,
@@ -40,6 +41,7 @@ import * as groupUi from "./groups.js";
 import { createIntent, claimSpaces, fileClaimedSpaces, pruneIntents } from "./file-new-space.js";
 import { followKeys } from "./follow-key.js";
 import { sameRenderPanes } from "./render-panes.js";
+import { clampScroll, dragOffset, readScroll, revealOffset, thumbGeometry, wheelScriptDelta } from "./spaces-scroll.js";
 
 const CARD_DELAY_MS = 450;
 const CARD_CLOSE_MS = 250;
@@ -188,8 +190,8 @@ export class Spaces {
     // The list scrolls itself so it can follow the active space: Herdr can't move
     // a native scroll area from code. Heights come from sized().
     this.offset = 0;
-    this.viewH = 0;
-    this.contentH = 0;
+    this.viewHWin = 0;
+    this.contentHWin = 0;
     this.sizes = {};
     this.owners = [];
     // Spaces whose agents are folded away (a repo's row folds through reposFolded).
@@ -646,47 +648,42 @@ export class Spaces {
   }
 
   // When the active space changes (keys, agent.next, a click), bring its row on screen.
-  scrollToActive(spaceList) {
+  scrollToActive(spaceList, viewH, zoom) {
     const active = spaceList.find((w) => w.active)?.id;
-    if (!active || active === this.scrolledTo || !this.viewH) return;
-    const at = this.owners.findIndex((o) => o.ids.includes(active));
-    const h = (key) => this.sizes[key];
-    if (at < 0 || this.owners.slice(0, at + 1).some((o) => h(o.key) == null)) return;
-    let top = this.owners.slice(0, at).reduce((sum, o) => sum + h(o.key), 0);
-    let height = h(this.owners[at].key);
-    // Inside a group block: past its 4px top margin and header, to the row itself.
-    const sub = this.owners[at].sub;
-    const j = sub ? sub.rows.findIndex((r) => r.ids.includes(active)) : -1;
-    if (j >= 0 && [sub.head, ...sub.rows.slice(0, j + 1).map((r) => r.key)].every((k) => h(k) != null)) {
-      top += 4 + h(sub.head) + sub.rows.slice(0, j).reduce((sum, r) => sum + h(r.key), 0);
-      height = h(sub.rows[j].key);
-    }
+    if (!active || active === this.scrolledTo || !viewH || !this.contentHWin) return;
+    const offset = revealOffset(active, this.owners, this.sizes, this.offset, viewH, zoom);
+    if (offset == null) return;
     this.scrolledTo = active;
-    const pad = 8;
-    if (top - pad < this.offset) this.offset = top - pad;
-    else if (top + height + pad > this.offset + this.viewH) this.offset = Math.min(top - pad, top + height + pad - this.viewH);
-    this.clampScroll();
+    this.offset = offset;
   }
 
-  clampScroll() {
-    this.offset = Math.max(0, Math.min(this.offset, this.contentH - this.viewH));
+  clampScroll(contentH, viewH) {
+    this.offset = clampScroll(this.offset, contentH, viewH);
   }
 
-  scrollBy(dy, cx) {
+  scrollTo(offset, zoom, cx) {
     const before = this.offset;
-    this.offset += dy;
-    this.clampScroll();
+    const { contentH, viewH } = readScroll(this, zoom);
+    this.offset = offset;
+    this.clampScroll(contentH, viewH);
     if (this.offset !== before) cx.notify();
   }
 
   // The scrollbar thumb, drawn by hand since the list scrolls itself; drag it to scroll.
-  thumb(t) {
-    const h = Math.max(24, (this.viewH * this.viewH) / this.contentH);
-    const y = ((this.viewH - h) * this.offset) / (this.contentH - this.viewH);
-    return div().id("spaces-thumb").absolute().right(2).top(y).w(6).h(h).rounded(3).bg(t.dim + "66")
-      .on_mouse_down("left", (e) => {
-        this.drag = { y: e.position.y, from: this.offset, k: (this.contentH - this.viewH) / (this.viewH - h) };
+  thumb({ top, size, scale }, t) {
+    return div().id("spaces-thumb").absolute().right(2).top(top).w(6).h(size).rounded(3).bg(t.dim + "66")
+      .on_mouse_down("left", (event, cx) => {
+        cx.stop_propagation();
+        if (!scale) return;
+        this.scrollDrag = { y: event.position.y, from: this.offset, scale };
+        cx.notify();
       });
+  }
+
+  endScrollDrag(cx) {
+    if (!this.scrollDrag) return;
+    this.scrollDrag = null;
+    cx.notify();
   }
 
   // Shares navOrder for better-sidebar.next-space / prev-space (views/space-nav.js).
@@ -1919,10 +1916,14 @@ export class Spaces {
 
   renderFrame(spaceList, paneList, groups) {
     const t = theme();
-    const collapsed = (this.width ?? findNode(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+    const zoom = settings().zoom || 1;
+    const layoutWidth = this.widthWin == null ? findNode(layout(), "sidebar")?.size?.px : undefined;
+    const { collapsed, contentH, viewH } = readScroll(this, zoom, layoutWidth);
     this.agents.refresh(spaceList, paneList);
     const rows = this.grouped(t, collapsed);
-    this.scrollToActive(spaceList);
+    this.scrollToActive(spaceList, viewH, zoom);
+    this.clampScroll(contentH, viewH);
+    const scrollbar = thumbGeometry(this.offset, contentH, viewH);
     // agent.next / agent.prev follow this list's space order, Agents panel or not.
     setAgentOrder(this.agents.order(this.navOrder(groups)));
     return v_flex()
@@ -1932,9 +1933,8 @@ export class Spaces {
       .bg(t.chrome)
       .text_size(TEXT.body)
       .on_size_change((size, cx) => {
-        const wasCollapsed = (this.width ?? Infinity) < 160;
-        this.width = size.width;
-        if (wasCollapsed !== this.width < 160) cx.notify();
+        this.widthWin = size.width;
+        if (collapsed !== (size.width / (settings().zoom || 1) < 160)) cx.notify();
       })
       .child(
         h_flex()
@@ -1972,19 +1972,27 @@ export class Spaces {
           .relative()
           .overflow_hidden()
           .on_size_change((size, cx) => {
-            if (size.height === this.viewH) return;
-            this.viewH = size.height;
-            this.clampScroll();
+            if (size.height === this.viewHWin) return;
+            this.viewHWin = size.height;
             cx.notify();
           })
-          .on_scroll_wheel((e, cx) => this.scrollBy(-e.delta.y, cx))
-          .on_mouse_move((e, cx) => {
-            this.pointerAt = Date.now();
-            if (this.drag) this.scrollBy(this.drag.from + (e.position.y - this.drag.y) * this.drag.k - this.offset, cx);
+          .on_scroll_wheel((event, cx) => {
+            const zoom = settings().zoom || 1;
+            this.scrollTo(this.offset - wheelScriptDelta(event.delta.y, zoom), zoom, cx);
           })
+          .on_mouse_move(() => {
+            this.pointerAt = Date.now();
+          })
+          .when(Boolean(this.scrollDrag), (el) => el
+            .on_window_mouse_move((event, cx) => {
+              const drag = this.scrollDrag;
+              if (!drag || event.pressed_button !== "left") return this.endScrollDrag(cx);
+              const zoom = settings().zoom || 1;
+              this.scrollTo(dragOffset(drag, event.position.y, drag.scale, zoom), zoom, cx);
+            })
+            .on_window_mouse_up("left", (_event, cx) => this.endScrollDrag(cx)))
           .on_mouse_up("left", (_e, cx) => {
             this.endDrag();
-            this.drag = null;
             cx.notify();
           })
           .child(
@@ -1997,14 +2005,13 @@ export class Spaces {
               .px(8)
               .pb(14)
               .on_size_change((size, cx) => {
-                if (size.height === this.contentH) return;
-                this.contentH = size.height;
-                this.clampScroll();
+                if (size.height === this.contentHWin) return;
+                this.contentHWin = size.height;
                 cx.notify();
               })
               .children(rows),
           )
-          .when(this.contentH > this.viewH + 1, (el) => el.child(this.thumb(t)))
+          .when(Boolean(scrollbar), (el) => el.child(this.thumb(scrollbar, t)))
           .when(this.dragging && !collapsed, (el) => el.child(this.dragZones(t))),
       );
   }
