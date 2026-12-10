@@ -24,6 +24,15 @@ import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption 
 import { clampOffset, rowWindow, thumbGeometry } from "./row-window.js";
 import { renderBatch } from "./render-batch.js";
 import { agentTrees } from "./agent-tree.js";
+import {
+  GROUP_KEY,
+  folderEntries,
+  entryAgents,
+  folderColor,
+  readFolds,
+  writeFolds,
+  stripFolder,
+} from "./agent-folders.js";
 
 export const agentTreeForRender = renderBatch(() => {
   const all = terminals();
@@ -85,6 +94,8 @@ const SORTS = [
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
+// Priority sections gather a folder's agents unless the sort menu turned it off.
+const groupsFolders = () => shared(GROUP_KEY) !== false;
 
 // PR-12, INS-4 and PLAT-work, also after a folder such as feature/INS-4: capitals
 // need nothing more, while lower case needs a number so herdr-mods is no prefix.
@@ -244,6 +255,7 @@ export class Agents {
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
     this.pins = JSON.parse(localStorage.getItem("pins") ?? "[]");
+    this.folderFolds = readFolds(localStorage);
     cx.timer.every(30000, (cx) => cx.notify());
   }
 
@@ -333,7 +345,21 @@ export class Agents {
         iconSize: 14,
         muted: true,
       }),
-      children: [MenuLabel("Sort agents"), ...this.sortOptions()],
+      children: [
+        MenuLabel("Sort agents"),
+        ...this.sortOptions(),
+        MenuLabel("Priority"),
+        MenuOption({
+          id: "sort-group-folders",
+          icon: "folder",
+          label: "Group folders",
+          selected: groupsFolders(),
+          onClick: (cx) => {
+            setShared(GROUP_KEY, !groupsFolders());
+            cx.notify();
+          },
+        }),
+      ],
     });
   }
 
@@ -344,14 +370,14 @@ export class Agents {
     else run("terminal.peek", { terminal: addr });
   }
 
-  subRow(t, s, shown, compact) {
+  subRow(t, s, shown, compact, nested = false) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
     const on = k.address === shown;
     return h_flex()
       .id(`sub-${k.address}`)
-      .pl(39)
+      .pl(nested ? 59 : 39)
       .pr(8)
       .rounded(8)
       .h(26)
@@ -504,7 +530,13 @@ export class Agents {
     };
     const groupOf = grouping(sort.id, label, spaceName);
     const rest = groupOf ? gatherGroups(unpinned, groupOf, sort.id) : unpinned;
-    const list = [...pinned, ...rest];
+    const groups = this.makeGroups(pinned, rest, groupOf, byPriority, urgency);
+    if (byPriority && !collapsed && groupsFolders())
+      for (const group of groups)
+        if (group.id !== "pinned")
+          group.entries = folderEntries(group.members, group.id, folderPaths, (a) => this.since(a), this.folderFolds);
+    // Folder rows pull their members together: the list, and next-agent keys, follow what is drawn.
+    const list = groups.flatMap((g) => (g.entries ? entryAgents(g.entries) : g.members));
     return {
       sort,
       tree,
@@ -516,7 +548,8 @@ export class Agents {
       label,
       spaceName,
       details: agentDetails(list, label, spaceName),
-      groups: this.makeGroups(pinned, rest, groupOf, byPriority, urgency),
+      groups,
+      folderGroups: shared("better-sidebar.groups")?.groups,
     };
   }
 
@@ -548,6 +581,12 @@ export class Agents {
         groups.push({ ...group, status: byPriority ? SECTION_STATUS[rank] : null, members: [a] });
     }
     return groups;
+  }
+
+  toggleFolderFold(entry, cx) {
+    this.folderFolds = { ...this.folderFolds, [entry.key]: !entry.folded };
+    writeFolds(localStorage, this.folderFolds);
+    cx.notify();
   }
 
   toggleFold(id, cx) {
@@ -603,11 +642,25 @@ export class Agents {
     for (const [index, group] of view.groups.entries()) {
       rows.push({ height: SIZE.group + (index > 0 ? 4 : 0), draw: () => this.groupHeader(group, index, view, t) });
       if (this.folded.has(group.id)) continue;
-      for (const agent of group.members) {
+      const agentRows = (agent, folder) => {
         const subs = view.tree(agent.address);
-        rows.push({ height: 30, draw: () => this.agentRow(agent, subs, view, t) });
-        if (this.folded.has(agent.address)) continue;
-        for (const sub of subs) rows.push({ height: 26, draw: () => this.subRow(t, sub, view.shown, view.byPriority) });
+        rows.push({ height: 30, draw: () => this.agentRow(agent, subs, view, t, folder) });
+        if (this.folded.has(agent.address)) return;
+        for (const sub of subs)
+          rows.push({ height: 26, draw: () => this.subRow(t, sub, view.shown, view.byPriority, Boolean(folder)) });
+      };
+      if (!group.entries) {
+        for (const agent of group.members) agentRows(agent, null);
+        continue;
+      }
+      for (const entry of group.entries) {
+        if (entry.kind === "agent") {
+          agentRows(entry.agent, null);
+          continue;
+        }
+        rows.push({ height: SIZE.row, draw: () => this.folderRow(entry, group, view, t) });
+        if (entry.folded) continue;
+        for (const agent of entry.members) agentRows(agent, entry.path);
       }
     }
     return rows;
@@ -662,7 +715,40 @@ export class Agents {
       );
   }
 
-  agentRow(a, subs, view, t) {
+  // A folder's agents in one section: chevron, folder, path, how many, newest change and,
+  // folded, the section's state. Folded over the focused agent, it shows where focus is.
+  folderRow(entry, group, view, t) {
+    const color = folderColor(view.folderGroups, entry.path) ?? t.muted;
+    const holdsFocus = entry.folded && entry.members.some((a) => a.focused);
+    const status = entry.folded ? group.status : null;
+    return h_flex()
+      .id(`agf-${entry.key}`)
+      .h(SIZE.row)
+      .flex_none()
+      .px(8)
+      .gap(6)
+      .items_center()
+      .rounded(8)
+      .text_size(12.5)
+      .cursor_pointer()
+      .when(holdsFocus, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover))
+      .tooltip(entry.path)
+      .on_click((_e, cx) => this.toggleFolderFold(entry, cx))
+      .child(Icon(entry.folded ? "chevron-right" : "chevron-down", 12).text_color(t.dim))
+      .child(Icon("folder", 14).text_color(color))
+      .child(div().min_w(0).truncate().text_color(t.muted).child(entry.path))
+      .child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(String(entry.members.length)))
+      .child(div().flex_1())
+      .when(Boolean(entry.since), (el) =>
+        el.child(
+          div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(view.now - entry.since)),
+        ),
+      )
+      .when(Boolean(status), (el) => el.child(this.status(t, { status }, true)));
+  }
+
+  agentRow(a, subs, view, t, folder = null) {
     const pic = icon(a.program, 16, t.foreground);
     const hovered = this.hovered === a.address;
     const when = this.since(a);
@@ -670,7 +756,8 @@ export class Agents {
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
     return h_flex()
       .id(`ag-${a.address}`)
-      .px(8)
+      .pl(folder ? 28 : 8)
+      .pr(8)
       .h(30)
       .flex_none()
       .rounded(8)
@@ -686,7 +773,7 @@ export class Agents {
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
-      .child(this.agentName(a, view, t))
+      .child(this.agentName(a, view, t, folder))
       .when(Boolean(machine), (el) =>
         el.child(div().text_size(TEXT.badge).text_color(t.dim).child(machine)),
       )
@@ -719,12 +806,12 @@ export class Agents {
 
   // Under a space header the space goes without saying; an automatic tab number
   // says nothing. Without one above (priority, pinned) the row names its space.
-  agentName(a, view, t) {
+  agentName(a, view, t, folder = null) {
     const more = view.details.get(a.address);
     const label = view.label(a);
     const namesSpace = view.sort.id !== "grouped" || this.pins.includes(a.address);
     const name = namesSpace
-      ? view.spaceName(a, a.space_name || label)
+      ? stripFolder(view.spaceName(a, a.space_name || label), folder)
       : (more ?? (/^\d+$/.test(label) ? a.program?.name || label : label));
     const idle = a.status === "idle" && !a.focused;
     return h_flex()

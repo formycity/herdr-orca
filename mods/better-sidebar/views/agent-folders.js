@@ -1,0 +1,109 @@
+// Priority sections gather agents of one folder under a foldable folder row. Pure logic:
+// no Herdr calls, so `deno test` can check it. The folder is the path Spaces publishes
+// (`better-sidebar.space-folder-paths`); machines are not split, so a folder name used
+// on this computer and on another machine reads as one shared folder.
+
+export const FOLDS_KEY = "agents.folder-folds";
+export const GROUP_KEY = "agents.group-folders";
+
+export const foldKey = (sectionId, path) => `${sectionId}|${path}`;
+
+// Needs you starts open; the other sections start folded.
+export const defaultFolded = (sectionId) => sectionId !== "sec-4";
+
+export function isFolded(folds, sectionId, path) {
+  const saved = folds?.[foldKey(sectionId, path)];
+  return typeof saved === "boolean" ? saved : defaultFolded(sectionId);
+}
+
+// Saved folds, keeping only booleans; a blocked or broken store reads as none.
+export function readFolds(store) {
+  try {
+    const raw = JSON.parse(store.getItem(FOLDS_KEY) ?? "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "boolean"));
+  } catch {
+    return {};
+  }
+}
+
+export function writeFolds(store, folds) {
+  try {
+    store.setItem(FOLDS_KEY, JSON.stringify(folds));
+  } catch {
+    // Kept for this session only.
+  }
+}
+
+// A section's members, in order, as rows: a folder with two or more members becomes one
+// entry at its first (newest) member's place; the rest stay single agents.
+export function folderEntries(members, sectionId, folderPaths, since, folds) {
+  const byPath = new Map();
+  for (const a of members) {
+    const path = folderPaths?.[a.space];
+    if (!path) continue;
+    if (!byPath.has(path)) byPath.set(path, []);
+    byPath.get(path).push(a);
+  }
+  const entries = [];
+  const placed = new Set();
+  for (const a of members) {
+    const path = folderPaths?.[a.space];
+    const group = path ? byPath.get(path) : null;
+    if (!group || group.length < 2) {
+      entries.push({ kind: "agent", agent: a, since: since(a) });
+      continue;
+    }
+    if (placed.has(path)) continue;
+    placed.add(path);
+    entries.push({
+      kind: "folder",
+      key: foldKey(sectionId, path),
+      path,
+      members: group,
+      since: Math.max(...group.map(since)),
+      folded: isFolded(folds, sectionId, path),
+    });
+  }
+  return entries;
+}
+
+// The agents in the order the entries show them, folded ones included.
+export const entryAgents = (entries) =>
+  entries.flatMap((e) => (e.kind === "folder" ? e.members : [e.agent]));
+
+// Each folder's full path, as Spaces builds it: parents within the same machine; a
+// broken parent chain falls back to the folder's own name.
+function groupPath(group, byId) {
+  const names = [group.name];
+  const seen = new Set([group.id]);
+  let parent = byId.get(group.parent);
+  while (parent && !seen.has(parent.id)) {
+    seen.add(parent.id);
+    names.push(parent.name);
+    parent = byId.get(parent.parent);
+  }
+  return parent ? group.name : names.reverse().join("/");
+}
+
+// A folder's color: this computer's folder of that path, else the first other machine's.
+export function folderColor(groups, path) {
+  const list = Array.isArray(groups) ? groups : [];
+  const byMachine = new Map();
+  for (const g of list) {
+    const m = g.home ?? null;
+    if (!byMachine.has(m)) byMachine.set(m, new Map());
+    byMachine.get(m).set(g.id, g);
+  }
+  let remote = null;
+  for (const g of list) {
+    if (!g.color || groupPath(g, byMachine.get(g.home ?? null)) !== path) continue;
+    if (g.home == null) return g.color;
+    remote ??= g.color;
+  }
+  return remote;
+}
+
+// The folder row says the path, so its rows go without it.
+export const stripFolder = (name, path) =>
+  path && typeof name === "string" && name.startsWith(`${path}/`) ? name.slice(path.length + 1) : name;

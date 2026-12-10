@@ -57,6 +57,14 @@ Modified files:
   as its own row), and clicking it focuses its pane instead of peeking.
   Agent tab labels reuse a pane snapshot and cache each tab's label within the render.
   Agent space names and space group headings include their nested folder paths.
+- `views/agents.js` and `views/agent-folders.js`: in Priority, two or more agents of one folder in the
+  same section gather under a folder row (chevron, folder in its color, path, count, newest change, and
+  the section's state while folded). Folders with the same path on different machines share one row;
+  the color comes from this computer's folder, else another machine's. Needs you starts open, Done,
+  Working and Idle start folded; a person's folds are kept in `localStorage` (`agents.folder-folds`).
+  Rows inside a folder are indented and drop the folder path. A folded row holding the focused agent
+  is highlighted. Pinned and the rail are not grouped. The sort menu's "Group folders" switch
+  (`shared("agents.group-folders")`, on by default) goes back to flat rows. Agent order follows the drawn rows.
 - `git/pr-status.js`: finds each checkout's issue (git-config link, PR closing references,
   "Closes #N", or a branch number checked against GitHub) and carries it with the PRs.
 - `mod.json`: settings for this layout.
