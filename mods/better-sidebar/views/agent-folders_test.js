@@ -1,6 +1,7 @@
 import {
   folderEntries,
   folderColor,
+  resolveFolderColor,
   defaultFolded,
   isFolded,
   foldKey,
@@ -85,19 +86,32 @@ Deno.test("saved folds read defensively", () => {
 
 Deno.test("folder color: this computer first, then a remote, then none", () => {
   const groups = [
-    { id: "r", name: "work", color: "#222222", home: "elo", parent: null },
-    { id: "l", name: "work", color: "#111111", home: null, parent: null },
+    { id: "r", name: "work", color: "ansi6", home: "elo", parent: null },
+    { id: "l", name: "work", color: "ansi4", home: null, parent: null },
     { id: "p", name: "home", color: "", home: null, parent: null },
-    { id: "q", name: "home", color: "#333333", home: "elo", parent: null },
-    { id: "k", name: "api", color: "#444444", home: null, parent: "l" },
+    { id: "q", name: "home", color: "ansi6", home: "elo", parent: null },
+    { id: "k", name: "api", color: "ansi2", home: null, parent: "l" },
     { id: "n", name: "bare", color: null, home: null, parent: null },
   ];
-  equal(folderColor(groups, "work"), "#111111");
-  equal(folderColor(groups, "home"), "#333333");
-  equal(folderColor(groups, "work/api"), "#444444");
+  equal(folderColor(groups, "work"), "ansi4");
+  equal(folderColor(groups, "home"), "ansi6");
+  equal(folderColor(groups, "work/api"), "ansi2");
   equal(folderColor(groups, "bare"), null);
   equal(folderColor(groups, "missing"), null);
   equal(folderColor(undefined, "work"), null);
+});
+
+Deno.test("folder icon color resolves theme tokens and hex, with a muted fallback", () => {
+  const theme = { ansi4: "#3366cc", ansi6: "#33aa99", ansi2: "invalid", muted: "#888888" };
+  equal(resolveFolderColor("ansi4", theme), "#3366cc");
+  equal(resolveFolderColor("ansi6", theme), "#33aa99");
+  equal(resolveFolderColor("#abc", theme), "#abc");
+  equal(resolveFolderColor("#abcdEF", theme), "#abcdEF");
+  equal(resolveFolderColor("#abcdef80", theme), "#abcdef80");
+  equal(resolveFolderColor("ansi2", theme), theme.muted);
+  equal(resolveFolderColor("unknown", theme), theme.muted);
+  equal(resolveFolderColor("#12345", theme), theme.muted);
+  equal(resolveFolderColor(null, theme), theme.muted);
 });
 
 Deno.test("rows inside a folder drop its path", () => {

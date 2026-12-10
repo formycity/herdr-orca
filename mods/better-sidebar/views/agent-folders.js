@@ -104,6 +104,14 @@ export function folderColor(groups, path) {
   return remote;
 }
 
+export function resolveFolderColor(color, theme) {
+  if (typeof color !== "string") return theme.muted;
+  const hex = color.startsWith("#") ? color : theme[color];
+  return typeof hex === "string" && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex)
+    ? hex
+    : theme.muted;
+}
+
 // The folder row says the path, so its rows go without it.
 export const stripFolder = (name, path) =>
   path && typeof name === "string" && name.startsWith(`${path}/`) ? name.slice(path.length + 1) : name;

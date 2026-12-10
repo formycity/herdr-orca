@@ -29,6 +29,7 @@ import {
   folderEntries,
   entryAgents,
   folderColor,
+  resolveFolderColor,
   readFolds,
   writeFolds,
   stripFolder,
@@ -718,8 +719,10 @@ export class Agents {
   // A folder's agents in one section: chevron, folder, path, how many, newest change and,
   // folded, the section's state. Folded over the focused agent, it shows where focus is.
   folderRow(entry, group, view, t) {
-    const color = folderColor(view.folderGroups, entry.path) ?? t.muted;
-    const holdsFocus = entry.folded && entry.members.some((a) => a.focused);
+    const color = resolveFolderColor(folderColor(view.folderGroups, entry.path), t);
+    const holdsFocus = entry.folded && entry.members.some(
+      (a) => a.focused || (view.shown && view.tree(a.address).some((s) => s.t.address === view.shown)),
+    );
     const status = entry.folded ? group.status : null;
     return h_flex()
       .id(`agf-${entry.key}`)
