@@ -49,6 +49,24 @@ Deno.test("agents sharing one tab use reports from their own terminals", () => {
   equal(resolveAgentTitle(first, { sharedTab: true, tabName: "orca work" }), "orca work");
 });
 
+Deno.test("structured Antigravity reports supply the title and tooltip summary", () => {
+  const agent = { space_name: "orca", tab_name: "2", title: launch, program: antigravity };
+  const report = { app: "antigravity", state: "done", msg: "**側边栏无法滚动到底故障排查**\n已修复", message: "Ignored" };
+  equal(resolveAgentTitle(agent, { report }), "側边栏无法滚动到底故障排查");
+  equal(agentTooltip(agent, { report }), "orca\nAntigravity\n側边栏无法滚动到底故障排查 已修复");
+});
+
+Deno.test("structured reports without msg use message if present", () => {
+  const agent = { space_name: "orca", tab_name: "1", title: "OpenCode", program: { name: "OpenCode" } };
+  const report = { app: "opencode", state: "idle" };
+  equal(cleanReport(report), null);
+  equal(resolveAgentTitle(agent, { report }), null);
+  equal(agentTooltip(agent, { report }), "orca\nOpenCode");
+  const withMessage = { ...report, msg: 42, message: "**Review ready**" };
+  equal(resolveAgentTitle(agent, { report: withMessage }), "Review ready");
+  equal(agentTooltip(agent, { report: withMessage }), "orca\nOpenCode\nReview ready");
+});
+
 Deno.test("a pane rename wins, followed by a single agent's current manual tab name", () => {
   const agent = { space_name: "orca", tab_name: "1", title: "Terminal title", program: claude };
   equal(resolveAgentTitle(agent, { tabName: "ws-errror" }), "ws-errror");

@@ -27,9 +27,15 @@ function reportLine(line) {
     .replace(/\*\*|__|`/g, ""));
 }
 
+function reportText(raw) {
+  if (typeof raw === "string") return raw;
+  if (!raw || typeof raw !== "object") return "";
+  if (typeof raw.msg === "string") return raw.msg;
+  return typeof raw.message === "string" ? raw.message : "";
+}
+
 export function cleanReport(raw) {
-  if (typeof raw !== "string") return null;
-  return reportLine(raw.trimStart().split(/[\r\n]/, 1)[0]) || null;
+  return reportLine(reportText(raw).trimStart().split(/[\r\n]/, 1)[0]) || null;
 }
 
 export function cleanTabName(raw, { program, spaceName }) {
@@ -80,9 +86,7 @@ export function agentTooltip(agent, ctx) {
   const location = [context, pane].filter(Boolean).join(" · ");
   const programTitle = [unique(program?.name), unique(cleanTitle(agent.title, { program, spaceName, argv }))]
     .filter(Boolean).join(" · ");
-  const summary = typeof report === "string"
-    ? unique(report.split(/\r\n?|\n/).map(reportLine).filter(Boolean).join(" "))
-    : "";
+  const summary = unique(reportText(report).split(/\r\n?|\n/).map(reportLine).filter(Boolean).join(" "));
   return [
     [location, machine && `(${machine})`].filter(Boolean).join(" "),
     programTitle,
