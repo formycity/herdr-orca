@@ -8,6 +8,9 @@ Modified files:
 - `views/spaces.js` docks the drag drop zones (`Take out of folder` / `New folder`) below
   the scrollable list while dragging so they never overlap bottom rows or lose pointer hits
   to rows underneath, activates dragging after 4 px of movement, and hides tooltips during drag.
+- `views/agent-title.js`, `views/agents.js` and `views/space-agents.js` show each agent's
+  own title or report in both sidebar views, with pane names taking precedence and
+  full context available on hover. Titles reuse the existing terminal snapshot.
 - `views/spaces.js` and `views/spaces-scroll.js` keep Spaces scrolling, thumb
   dragging, active-row reveal and the collapsed width aligned with the current zoom.
 - `views/agents.js` and `views/row-window.js`: build only nearby Agents rows, with

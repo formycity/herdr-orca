@@ -1920,18 +1920,18 @@ export class Spaces {
       inline: inlineAgents(), colors: shared("space.colors") ?? {},
     };
     try {
-      return this.renderFrame(spaceList, paneList, groups);
+      return this.renderFrame(spaceList, groups);
     } finally {
       this.frame = null;
     }
   }
 
-  renderFrame(spaceList, paneList, groups) {
+  renderFrame(spaceList, groups) {
     const t = theme();
     const zoom = settings().zoom || 1;
     const layoutWidth = this.widthWin == null ? findNode(layout(), "sidebar")?.size?.px : undefined;
     const { collapsed, contentH, viewH } = readScroll(this, zoom, layoutWidth);
-    this.agents.refresh(spaceList, paneList);
+    this.agents.refresh(spaceList);
     const rows = this.grouped(t, collapsed);
     this.scrollToActive(spaceList, viewH, zoom);
     this.clampScroll(contentH, viewH);

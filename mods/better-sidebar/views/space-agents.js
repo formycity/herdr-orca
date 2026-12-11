@@ -4,8 +4,9 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, focused, spaces, run, shared, setShared } from "herdr";
 import { TEXT, Icon } from "./ui.js";
-import { RANK, kidStatus, duration, icon, agentLabel, statusMark, agentTreeForRender } from "./agents.js";
+import { RANK, kidStatus, duration, icon, statusMark, agentTreeForRender } from "./agents.js";
 import { agentTrees } from "./agent-tree.js";
+import { agentTitleContext, agentTooltip, resolveAgentTitle } from "./agent-title.js";
 
 // Spaces drawing agents inline; the footer and the spaces header read and set it.
 export const INLINE_KEY = "better-sidebar.inline-agents";
@@ -19,15 +20,17 @@ export function readAgents(view) {
   const snapshot = view ? agentTreeForRender(view) : null;
   const all = snapshot?.all ?? terminals();
   const status = new Map(listed.map((a) => [a.address, a.status]));
-  const parentOf = new Map(all.map((k) => [k.address, k.parent]));
+  const byAddress = new Map(all.map((terminal) => [terminal.address, terminal]));
+  const topLevel = [];
   const bySpace = new Map();
   const tree = snapshot?.tree ?? agentTrees(all);
   // A sub-agent kept as a pane shows under its parent, not as its own agent.
   for (const a of listed) {
-    if (status.has(parentOf.get(a.address))) continue;
+    if (status.has(byAddress.get(a.address)?.parent)) continue;
+    topLevel.push(a);
     bySpace.set(a.space, [...(bySpace.get(a.space) ?? []), a]);
   }
-  return { listed, status, bySpace, tree, paneOf: new Map(listed.map((a) => [a.address, a.pane])) };
+  return { listed, status, bySpace, byAddress, topLevel, tree, paneOf: new Map(listed.map((a) => [a.address, a.pane])) };
 }
 
 // Counts for a set of spaces: agents, sub-agents, how many need you, the most urgent state.
@@ -75,11 +78,12 @@ export class SpaceAgents {
   }
 
   // Read once per render; done and idle count as one state for the elapsed time.
-  refresh(spaceList, paneList) {
+  refresh(spaceList) {
     this.view = readAgents("spaces");
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
     this.shown = focused()?.agent;
-    this.label = agentLabel(spaceList, paneList);
+    const folderPaths = shared("better-sidebar.space-folder-paths") ?? {};
+    this.titleContext = agentTitleContext(spaceList, this.view.byAddress, this.view.topLevel, folderPaths);
     const now = (this.now = Date.now());
     // A space whose layout is still arriving can have no tabs yet: read it as empty.
     const tabs = new Map(spaceList.flatMap((sp) => sp.tabs ?? []).map((tab) => [tab.id, tab]));
@@ -154,15 +158,12 @@ export class SpaceAgents {
     else run("terminal.peek", { terminal: addr });
   }
 
-  name(a) {
-    const label = this.label(a);
-    return /^\d+$/.test(label) ? a.program?.name || label : label;
-  }
-
   agentRow(a, subs, t, indent) {
     const pic = icon(a.program, 14, t.foreground);
     const when = this.changed[a.address]?.at;
     const idle = a.status === "idle" && !a.focused;
+    const ctx = this.titleContext(a);
+    const name = resolveAgentTitle(a, ctx) ?? (a.program?.name || (ctx.tabName ?? a.tab_name) || "");
     return h_flex()
       .id(`sa-${a.address}`)
       .h(26)
@@ -175,9 +176,10 @@ export class SpaceAgents {
       .cursor_pointer()
       .when(a.focused, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
+      .tooltip(agentTooltip(a, ctx))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(idle ? t.muted : t.foreground).child(this.name(a)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(idle ? t.muted : t.foreground).child(name))
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
       .when(Boolean(when), (el) => el.child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(this.now - when))))
       .child(statusMark(t, this.shownStatus(a, subs)));

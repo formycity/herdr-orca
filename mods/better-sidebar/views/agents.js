@@ -7,7 +7,6 @@ import { v_flex, h_flex } from "gpui-base";
 import {
   agents,
   terminals,
-  panes,
   focused,
   spaces,
   run,
@@ -24,6 +23,7 @@ import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption 
 import { clampOffset, rowWindow, thumbGeometry } from "./row-window.js";
 import { renderBatch } from "./render-batch.js";
 import { agentTrees } from "./agent-tree.js";
+import { agentTitleContext, agentTooltip, cleanTitle, resolveAgentTitle } from "./agent-title.js";
 import {
   GROUP_KEY,
   folderEntries,
@@ -57,29 +57,6 @@ function toggleSidebar() {
   });
 }
 
-// Title text comes from the terminal/repo and is not always a string (a number-shaped
-// window title, a program key); only strings can be cleaned.
-const clean = (s) => (typeof s === "string" ? s : "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
-
-export function lead(tab, all = panes()) {
-  // A tab can be gone (or not known yet) while a space's agents still list it.
-  if (!tab) return undefined;
-  const mine = (Array.isArray(all) ? all : []).filter((p) => p.tab === tab.id && p.terminal);
-  return mine.find((p) => p.program?.agent) ?? mine.find((p) => p.focused) ?? mine[0];
-}
-
-export function title(tab, l) {
-  if (!tab) return "";
-  const prog = l?.program?.name;
-  const live = clean(l?.title);
-  const telling =
-    live &&
-    live !== prog &&
-    !/^[~/]|^[A-Za-z]:\\/.test(live) &&
-    !live.includes("@") &&
-    live.toLowerCase() !== l?.program?.key;
-  return tab.name === prog && telling ? live : tab.name;
-}
 export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
 // blocked. It's never done: it reports to its parent, and the parent's done is the news.
@@ -148,39 +125,24 @@ export function icon(p, size, color) {
     : image(p.icon).w(size).h(size).flex_none();
 }
 
-// What a row calls an agent: its tab's title, or failing that its own.
-// One panes() snapshot for every row: each call copies the whole pane list, and calling it
-// per row made a busy window's render run past its time limit ("interrupted").
-export function agentLabel(spaceList = spaces(), paneList = panes()) {
-  const tabs = new Map(spaceList.flatMap((s) => s.tabs ?? []).map((t) => [t.id, t]));
-  const byTab = new Map();
-  for (const p of paneList ?? []) {
-    if (!p.terminal) continue;
-    if (!byTab.has(p.tab)) byTab.set(p.tab, []);
-    byTab.get(p.tab).push(p);
-  }
-  const labels = new Map();
-  return (a) => {
-    const tab = tabs.get(a.tab);
-    if (!tab) return a.title || a.program?.name || "";
-    if (!labels.has(tab.id)) labels.set(tab.id, title(tab, lead(tab, byTab.get(tab.id) ?? [])));
-    return labels.get(tab.id);
-  };
-}
-
-// A row reads "space · detail": the detail is a tab someone named or the agent's
-// own title, never an automatic tab number unless two rows would read the same.
-function agentDetails(list, label, spaceName) {
-  const isNumber = (text) => /^\d+$/.test(text);
-  const details = new Map(list.map((a) => [a.address, isNumber(label(a)) ? null : label(a)]));
-  const seen = {};
+// A row reads "space · detail". Use the tab number when otherwise identical
+// space labels would have no detail to tell their tabs apart.
+function agentDetails(list, titles, titleContext, spaceName) {
+  const details = new Map();
+  const missing = new Map();
   for (const a of list) {
-    const key = `${spaceName(a)}\u0000${details.get(a.address) ?? ""}`;
-    seen[key] = (seen[key] ?? 0) + 1;
+    const title = titles.get(a.address);
+    details.set(a.address, title);
+    if (!title) {
+      const name = spaceName(a);
+      missing.set(name, (missing.get(name) ?? 0) + 1);
+    }
   }
   for (const a of list) {
-    if (details.get(a.address) == null && seen[`${spaceName(a)}\u0000`] > 1)
-      details.set(a.address, label(a));
+    if (!details.get(a.address) && missing.get(spaceName(a)) > 1) {
+      const { tabName = a.tab_name, tabNumber } = titleContext(a);
+      details.set(a.address, tabNumber ?? (/^\d+$/.test(tabName) ? tabName : null));
+    }
   }
   return details;
 }
@@ -513,10 +475,12 @@ export class Agents {
     this.hold(listedAgents);
     this.prunePins(all);
     // A sub-agent with a pane shows nested under its listed parent, not twice. The rail has no nesting.
-    const parentOf = new Map(all.map((k) => [k.address, k.parent]));
+    const byAddress = new Map(all.map((terminal) => [terminal.address, terminal]));
+    const isTopLevel = (a) => !this.listed.has(byAddress.get(a.address)?.parent);
+    const topLevel = listedAgents.filter(isTopLevel);
     const unordered = collapsed
       ? listedAgents
-      : listedAgents.filter((a) => this.pins.includes(a.address) || !this.listed.has(parentOf.get(a.address)));
+      : listedAgents.filter((a) => this.pins.includes(a.address) || isTopLevel(a));
 
     const byPriority = sort.id === "priority";
     const urgency = this.urgencies(unordered, tree);
@@ -524,13 +488,18 @@ export class Agents {
     const pinned = this.pins.map((p) => ordered.find((a) => a.address === p)).filter(Boolean);
     const unpinned = ordered.filter((a) => !this.pins.includes(a.address));
 
-    const label = agentLabel();
     const folderPaths = shared("better-sidebar.space-folder-paths") ?? {};
+    const titleContext = agentTitleContext(spaces(), byAddress, topLevel, folderPaths);
     const spaceName = (agent, name = agent.space_name || "") => {
       const path = folderPaths[agent.space];
       return path && name ? `${path}/${name}` : name;
     };
-    const groupOf = grouping(sort.id, label, spaceName);
+    const prefixTitle = (a) => {
+      const { tabName = a.tab_name, argv } = titleContext(a);
+      if (tabName && tabName !== a.program?.name) return tabName;
+      return cleanTitle(a.title, { program: a.program, spaceName: a.space_name, argv }) ?? tabName;
+    };
+    const groupOf = grouping(sort.id, prefixTitle, spaceName);
     const rest = groupOf ? gatherGroups(unpinned, groupOf, sort.id) : unpinned;
     const groups = this.makeGroups(pinned, rest, groupOf, byPriority, urgency);
     if (byPriority && !collapsed && groupsFolders())
@@ -539,6 +508,7 @@ export class Agents {
           group.entries = folderEntries(group.members, group.id, folderPaths, (a) => this.since(a), this.folderFolds);
     // Folder rows pull their members together: the list, and next-agent keys, follow what is drawn.
     const list = groups.flatMap((g) => (g.entries ? entryAgents(g.entries) : g.members));
+    const titles = new Map(list.map((a) => [a.address, resolveAgentTitle(a, titleContext(a))]));
     return {
       sort,
       tree,
@@ -547,9 +517,9 @@ export class Agents {
       collapsed,
       shown: focused()?.agent,
       list,
-      label,
+      titleContext,
       spaceName,
-      details: agentDetails(list, label, spaceName),
+      details: agentDetails(list, titles, titleContext, spaceName),
       groups,
       folderGroups: shared("better-sidebar.groups")?.groups,
     };
@@ -813,6 +783,7 @@ export class Agents {
       .when(a.focused, (el) => el.bg(t.selected))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
+      .tooltip(agentTooltip(a, view.titleContext(a)))
       .on_hover((on, cx) => {
         if (on) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -855,11 +826,11 @@ export class Agents {
   // says nothing. Without one above (priority, pinned) the row names its space.
   agentName(a, view, t, folder = null) {
     const more = view.details.get(a.address);
-    const label = view.label(a);
+    const fallback = a.program?.name || (view.titleContext(a).tabName ?? a.tab_name) || "";
     const namesSpace = view.sort.id !== "grouped" || this.pins.includes(a.address);
     const name = namesSpace
-      ? stripFolder(view.spaceName(a, a.space_name || label), folder)
-      : (more ?? (/^\d+$/.test(label) ? a.program?.name || label : label));
+      ? stripFolder(view.spaceName(a, a.space_name || more || fallback), folder)
+      : (more ?? fallback);
     const idle = a.status === "idle" && !a.focused;
     return h_flex()
       .flex_1()
