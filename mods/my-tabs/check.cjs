@@ -22,14 +22,15 @@ function element() {
 }
 const find = (node, id) => !node || typeof node !== "object" ? null : node.key === id ? node : node.items.map(c => find(c, id)).find(Boolean) ?? null;
 
-const state = {}, calls = [];
-let sidebar;
+const state = {}, calls = [], pending = [];
+let sidebar, paneList = [], focusState = null, spaceList = [];
 const env = {
   View: class {}, div: element, h_flex: element, svg: element, image: element,
   theme: () => new Proxy({}, { get: () => "#000" }), settings: () => ({ zoom: 1 }), window: () => ({ platform: "macos" }),
   layout: () => ({ id: "root", children: [sidebar] }), shared: (k) => state[k],
-  run: (name, args) => calls.push([name, JSON.parse(JSON.stringify(args))]), spaces: () => [], panes: () => [], focused: () => null,
-  openOverlay() {}, exec() {}, nextCommand: () => new Promise(() => {}),
+  run: (name, args) => calls.push([name, JSON.parse(JSON.stringify(args))]),
+  spaces: () => spaceList, panes: () => paneList, focused: () => focusState,
+  openOverlay() {}, exec() {}, nextCommand: () => new Promise((r) => pending.push(r)),
   localStorage: { getItem: () => null, setItem() {} },
 };
 const source = fs.readFileSync(path.join(__dirname, "main.js"), "utf8")
@@ -37,7 +38,8 @@ const source = fs.readFileSync(path.join(__dirname, "main.js"), "utf8")
 const context = vm.createContext(env);
 vm.runInContext(source, context);
 const tabs = new context.Mod();
-tabs.init({}, { spawn() {} });
+tabs.init({}, { spawn(fn) { fn({}); } });
+const dispatch = async (cmd) => { pending.shift()(cmd); await new Promise((r) => setImmediate(r)); };
 
 // Shown at full width: the button hides it, and says so.
 sidebar = { id: "sidebar", size: { px: 268 } };
@@ -64,4 +66,35 @@ delete state["sidebar.width"];
 tabs.render();
 assert.equal(calls[0][1].px, 268);
 
-console.log("my-tabs: ok");
+(async () => {
+  // Cycle panes strictly within the active tab, wrapping at both ends.
+  paneList = [
+    { pane: "p1", tab: "t1", focused: true },
+    { pane: "p2", tab: "t1", focused: false },
+    { pane: "p3", tab: "t1", focused: false },
+    { pane: "other", tab: "t2", focused: false },
+  ];
+  focusState = { space: "s1", tab: "t1", pane: "p1" };
+  calls.length = 0;
+  await dispatch("next-pane");
+  await dispatch("prev-pane");
+  assert.deepEqual(calls, [
+    ["pane.focus", { pane: "p2" }],
+    ["pane.focus", { pane: "p3" }],
+  ]);
+
+  focusState = { space: "s1", tab: "t1", pane: "p3" };
+  calls.length = 0;
+  await dispatch("next-pane");
+  assert.deepEqual(calls, [["pane.focus", { pane: "p1" }]]);
+
+  // Single-pane tab: no-op.
+  paneList = [{ pane: "solo", tab: "t2", focused: true }];
+  focusState = { space: "s1", tab: "t2", pane: "solo" };
+  calls.length = 0;
+  await dispatch("next-pane");
+  await dispatch("prev-pane");
+  assert.deepEqual(calls, []);
+
+  console.log("my-tabs: ok");
+})();

@@ -1,6 +1,9 @@
 {
   "global": {
     "cmd-e": "pane.zoom",
+    "ctrl-2": "tab.rename",
+    "ctrl-3": "layout.toggle:sidebar",
+    "ctrl-f": "mod.open:picker",
     "cmd-n": "mod.open:new-worktree",
     "cmd-g": "mod.open:open-vscode",
     "cmd-shift-n": "mod.open:new-project"
@@ -12,8 +15,9 @@
     "cmd-alt-]": "better-sidebar.next-space",
     "cmd-alt-[": "better-sidebar.prev-space",
     "cmd-alt-n": "better-sidebar.new-space-here",
-    "cmd-]": "better-sidebar.next-agent",
-    "cmd-[": "better-sidebar.prev-agent",
+    "ctrl-1": "better-sidebar.new-space-here",
+    "cmd-]": "my-tabs.next-pane",
+    "cmd-[": "my-tabs.prev-pane",
     "cmd-w": "my-tabs.close-tab",
     "cmd-shift-w": "my-tabs.close-pane"
   }

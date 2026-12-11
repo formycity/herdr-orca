@@ -56,6 +56,20 @@ function closePane(id, cx, ask = false) {
   closeTab(p.tab, cx, ask);
 }
 
+// Cycle focus across panes within the active tab (wrapping at the ends).
+function stepPane(delta) {
+  const f = focused();
+  const tab = f?.tab ?? spaces().find((s) => s.active)?.tabs.find((t) => t.active)?.id;
+  if (!tab) return;
+  const list = panes().filter((p) => p.tab === tab);
+  if (list.length < 2) return;
+  const i = list.findIndex((p) => p.pane === f?.pane || (!f?.pane && p.focused));
+  const next = i < 0
+    ? list[delta < 0 ? list.length - 1 : 0]
+    : list[(i + delta + list.length) % list.length];
+  if (next) run("pane.focus", { pane: next.pane });
+}
+
 // Collapsing hides the whole sidebar; this button lives in the tab bar so it stays visible.
 // Herdr's brand button shrinks it to a rail instead (on macOS it then hides itself), so a
 // rail is turned into a hide at the width it had (the brand button saves it in sidebar.width).
@@ -76,6 +90,8 @@ export default class Tabs extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "new-space") run("space.new", newSpaceArgs());
+        else if (c === "next-pane") stepPane(1);
+        else if (c === "prev-pane") stepPane(-1);
         else if (c === "close-tab" || c.startsWith("close-tab:")) closeTab(c.slice("close-tab:".length), cx, c === "close-tab");
         else if (c === "close-pane" || c.startsWith("close-pane:")) closePane(c.slice("close-pane:".length), cx, c === "close-pane");
       }

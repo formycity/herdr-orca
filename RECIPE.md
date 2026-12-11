@@ -170,8 +170,8 @@ Project settings, Open in VS Code (cmd-g) and context menus (`my-menu`).
 - **Automations**: scheduled agent prompts, through the `herdr-automations` CLI
   ([ybbapp/herdr-automations](https://github.com/ybbapp/herdr-automations)).
 - Keys (merge `keys.json`): `cmd-n` new worktree, `cmd-shift-n` add project, `cmd-g` VS Code,
-  `cmd-e` zooms or restores the focused pane. In this layout, `cmd-shift-a` toggles Agents, `cmd-shift-b` the right
-  panel, `cmd-alt-]` / `cmd-alt-[` next / previous space, `cmd-]` / `cmd-[` next / previous agent, `cmd-w` / `cmd-shift-w` close a tab / pane. Closing a tab by key asks first ("Close tab
+  `cmd-e` zooms or restores the focused pane, `ctrl-2` renames the active tab, `ctrl-3` toggles the left sidebar, `ctrl-f` opens Go to (`picker`). In this layout, `cmd-shift-a` toggles Agents, `cmd-shift-b` the right
+  panel, `cmd-alt-]` / `cmd-alt-[` next / previous space, `cmd-alt-n` / `ctrl-1` new space in the focused space's folder (or beside it), `cmd-]` / `cmd-[` next / previous pane in the active tab, `cmd-w` / `cmd-shift-w` close a tab / pane. Closing a tab by key asks first ("Close tab
   …?", Enter confirms); the tab's ×, its menu's Close and a pane's close button don't.
 
 ## Built from
