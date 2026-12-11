@@ -159,6 +159,7 @@ export class Spaces {
     this.shown = new Set(spaces().map((s) => s.id));
     this.born = {};
     this.pressed = null;
+    this.pressAt = null;
     this.over = null;
     this.target = null;
     this.refused = false;
@@ -1024,7 +1025,7 @@ export class Spaces {
       .child(Icon(`chevron-${folded ? "right" : "down"}`, 12).text_color(t.dim))
       .child(Icon("folder", 15).text_color((group.color && t[group.color]) || t.muted))
       .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground)
-        .tooltip(group.name).child(group.name))
+        .when(!this.dragging, (el) => el.tooltip(group.name)).child(group.name))
       .child(div().flex_1())
       .when(Boolean(summary), (el) => el.child(summary))
       .when(hovered, (el) => el.child(IconButton({ id: `group-space-new-${tag}`, icon: "plus",
@@ -1062,9 +1063,8 @@ export class Spaces {
       .child(this.dragging ? "Drop it here" : "Empty · drag a space here");
   }
 
-  // While a space is dragged: where it can land, drawn over the bottom of the list. It is
-  // absolutely positioned, so the rows keep the height and scroll position they had before
-  // the drag started; nothing below the pointer slides around under it.
+  // While a space is dragged: where it can land, docked below the scrollable list so it
+  // never overlaps bottom folder rows or loses mouse hits to rows underneath.
   dragZones(t) {
     const m = this.dragMachine() ?? null;
     const allowed = !this.refused;
@@ -1082,7 +1082,7 @@ export class Spaces {
         .border_1()
         .border_dashed()
         .border_color(on ? t.accent : t.input)
-        .when(on, (el) => el.bg(t.accent + "1f"))
+        .bg(on ? t.accent + "1f" : t.chrome)
         .text_size(TEXT.small)
         .text_color(on ? t.foreground : t.muted)
         .when(allowed, (el) =>
@@ -1096,11 +1096,13 @@ export class Spaces {
     const inFolders = this.shownGroups(m).length > 0;
     return h_flex()
       .id("drag-zones")
-      .absolute()
-      .left(8)
-      .right(14)
-      .bottom(8)
+      .flex_none()
+      .px(8)
+      .py(6)
       .gap(6)
+      .bg(t.chrome)
+      .border_t_1()
+      .border_color(t.border)
       .when(!allowed, (el) =>
         el.child(
           div()
@@ -1139,7 +1141,11 @@ export class Spaces {
     this.target = next;
     this.refused = !ok;
     this.over = null;
-    this.dragging = true;
+    if (!this.dragging) {
+      this.dragging = true;
+      this.hoverToken = null;
+      this.closeCard();
+    }
     if (ok && folded && target.group) {
       const want = JSON.stringify(target);
       cx.timer.after(650, (cx) => {
@@ -1169,6 +1175,7 @@ export class Spaces {
 
   endDrag() {
     this.pressed = null;
+    this.pressAt = null;
     this.over = null;
     this.target = null;
     this.refused = false;
@@ -1717,8 +1724,9 @@ export class Spaces {
   // Press to select or start a drag; spaces only move within their machine.
   withDragging(row, w, i) {
     return row
-      .on_mouse_down("left", () => {
+      .on_mouse_down("left", (e) => {
         this.pressed = i;
+        this.pressAt = e?.position ?? null;
         this.over = i;
       })
       .on_mouse_move((_e, cx) => {
@@ -1730,7 +1738,11 @@ export class Spaces {
         this.over = over;
         this.refused = !ok;
         this.target = null;
-        if (i !== this.pressed) this.dragging = true;
+        if (i !== this.pressed && !this.dragging) {
+          this.dragging = true;
+          this.hoverToken = null;
+          this.closeCard();
+        }
         cx.notify();
       })
       .on_mouse_up("left", (_e, cx) => {
@@ -1770,7 +1782,7 @@ export class Spaces {
       .when(Boolean(tree), (el) => el.pl(22).child(Icon("branch", 13).text_color(t.dim)))
       .when(!tree, (el) => el.child(this.avatar(w, t, g)))
       .child(
-        div().flex_1().min_w(0).truncate().tooltip(w.name).text_color(t.foreground).child(shownName(w, g, this.frame?.settings)),
+        div().flex_1().min_w(0).truncate().when(!this.dragging, (el) => el.tooltip(w.name)).text_color(t.foreground).child(shownName(w, g, this.frame?.settings)),
       )
       .when(!tree && Boolean(g) && !g.linked, (el) => el.child(this.repoButtons(w, g, t)))
       .when((Boolean(tree) || !this.isMain(g)) && this.hasAgents(w, g) && (this.hovering === w.id || this.agentsHidden(w, g)), (el) =>
@@ -1936,6 +1948,27 @@ export class Spaces {
         this.widthWin = size.width;
         if (collapsed !== (size.width / (settings().zoom || 1) < 160)) cx.notify();
       })
+      .on_mouse_up("left", (_e, cx) => {
+        if (this.pressed == null && !this.dragging) return;
+        this.endDrag();
+        cx.notify();
+      })
+      .when(this.pressed != null, (el) => el.on_window_mouse_move((event, cx) => {
+        if (event.pressed_button !== "left") {
+          this.endDrag();
+          cx.notify();
+          return;
+        }
+        if (!this.dragging && this.pressAt && event.position) {
+          const moved = Math.abs(event.position.x - this.pressAt.x) + Math.abs(event.position.y - this.pressAt.y);
+          if (moved >= 4) {
+            this.dragging = true;
+            this.hoverToken = null;
+            this.closeCard();
+            cx.notify();
+          }
+        }
+      }))
       .child(
         h_flex()
           .h(31)
@@ -1991,10 +2024,6 @@ export class Spaces {
               this.scrollTo(dragOffset(drag, event.position.y, drag.scale, zoom), zoom, cx);
             })
             .on_window_mouse_up("left", (_event, cx) => this.endScrollDrag(cx)))
-          .on_mouse_up("left", (_e, cx) => {
-            this.endDrag();
-            cx.notify();
-          })
           .child(
             v_flex()
               .id("spaces-content")
@@ -2011,8 +2040,8 @@ export class Spaces {
               })
               .children(rows),
           )
-          .when(Boolean(scrollbar), (el) => el.child(this.thumb(scrollbar, t)))
-          .when(this.dragging && !collapsed, (el) => el.child(this.dragZones(t))),
-      );
+          .when(Boolean(scrollbar), (el) => el.child(this.thumb(scrollbar, t))),
+      )
+      .when(this.dragging && !collapsed, (el) => el.child(this.dragZones(t)));
   }
 }
