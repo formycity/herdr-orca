@@ -10,7 +10,7 @@
   },
   "layout:orca": {
     "cmd-n": "my-tabs.new-space",
-    "cmd-shift-a": "layout.toggle:agents",
+    "ctrl-4": "layout.toggle:agents",
     "cmd-shift-b": "better-sidebar.toggle-panel",
     "cmd-alt-]": "better-sidebar.next-space",
     "cmd-alt-[": "better-sidebar.prev-space",
