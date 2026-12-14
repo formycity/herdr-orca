@@ -22,17 +22,14 @@ function folder(cwd) {
 export default class Pane extends View {
   init() { this.hovered = false; }
 
-  me() {
-    return panes().find((p) => p.pane === props()?.pane);
-  }
-
-  button(t, id, icon, command, args) {
+  button(t, id, icon, command, args, tip) {
     return div()
       .id(id)
       .p(3)
       .rounded(4)
       .text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .when(Boolean(tip), (el) => el.tooltip(tip))
       .on_click((_e, cx) => {
         cx.stop_propagation();
         run(command, args);
@@ -42,12 +39,14 @@ export default class Pane extends View {
 
   render(cx) {
     const t = theme();
-    const p = this.me();
+    const all = panes();
+    const p = all.find((x) => x.pane === props()?.pane);
     if (!p) return div();
     const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
+    const canDetach = Boolean(p.terminal) && all.filter((x) => x.tab === p.tab).length > 1;
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -67,9 +66,10 @@ export default class Pane extends View {
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
       .when(this.hovered, el => el
-        .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
-        .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
-        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))
-        .child(this.button(t, `ph-x-${pane}`, "close", `my-tabs.close-pane:${pane}`, {})));
+        .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }, "Split right"))
+        .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }, "Split down"))
+        .when(canDetach, el => el.child(this.button(t, `ph-t-${pane}`, "pop-out", `my-tabs.detach-pane:${pane}`, {}, "Move to new tab")))
+        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }, p.zoomed ? "Unzoom" : "Zoom"))
+        .child(this.button(t, `ph-x-${pane}`, "close", `my-tabs.close-pane:${pane}`, {}, "Close pane")));
   }
 }

@@ -38,11 +38,15 @@ function items(p, git) {
       const all = terminals();
       const term = all.find((t) => t.address === tg.terminal);
       const parent = term?.parent && all.find((t) => t.address === term.parent);
+      const allPanes = panes();
+      const targetPane = allPanes.find((x) => x.pane === tg.pane);
+      const canDetach = Boolean(targetPane?.terminal) && allPanes.filter((x) => x.tab === targetPane.tab).length > 1;
       // Once they go to the program, Shift+right-click still opens this menu.
       const toProgram = term?.labels?.["herdr.right-click"] === "program";
       return [
         ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
         ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
+        ...(canDetach ? [["Move to new tab", `my-tabs.detach-pane:${tg.pane}`, {}]] : []),
         ["Zoom", "pane.zoom", { pane: tg.pane }],
         ...(term
           ? [
@@ -94,6 +98,7 @@ const closes = (it) => it[0].startsWith("Close");
 function menuIcon(it) {
   const command = it[1];
   if (command === "hibernate") return `mods/hibernate/${it[2].action === "wake" ? "sun" : "moon"}.svg`;
+  if (command.startsWith("my-tabs.detach-pane")) return "mods/my-pane/pop-out.svg";
   const name = closes(it) ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "move-folder" ? "folder" : command === "note" ? "file-text" : command === "app.help" ? "terminal" : command === "app.theme" || command === "project-settings" ? "settings" : command === "pane.split" ? "panel-right" : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }

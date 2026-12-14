@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand } from "herdr";
+import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand, notify } from "herdr";
 
 function newSpaceArgs() {
   const f = focused();
@@ -56,6 +56,71 @@ function closePane(id, cx, ask = false) {
   closeTab(p.tab, cx, ask);
 }
 
+// Move a terminal pane out of a multi-pane tab into its own tab in the same space.
+// Lives in my-tabs (always mounted) because terminal.park destroys the source pane's my-pane view.
+function detachPane(id, cx, detaching) {
+  const pane = id || focused()?.pane;
+  const all = panes();
+  const p = all.find((x) => x.pane === pane);
+  if (!p || !p.terminal) return;
+  if (all.filter((x) => x.tab === p.tab).length < 2) return;
+  const terminal = p.terminal;
+  if (detaching.has(terminal)) return;
+  const sourceTab = p.tab;
+  const spaceId = spaces().find((s) => s.tabs.some((t) => t.id === sourceTab))?.id ?? null;
+  const customName = p.name || null;
+  const bareTerminal = terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
+  detaching.add(terminal);
+  cx.spawn(async (cx) => {
+    try {
+      // Wait for the terminal to appear in the app's live terminal table (matters right after split).
+      let live = false;
+      for (let left = 3000; left > 0; left -= 50) {
+        if (terminals().some((t) => t.address === terminal && t.state === "live")) { live = true; break; }
+        await cx.sleep(50);
+      }
+      if (!live) {
+        notify({ title: "Couldn’t move pane to tab", body: `Terminal ${terminal} is not running.`, level: "warning" });
+        return;
+      }
+      run("terminal.park", { terminal });
+      // Wait for park to both remove the pane and finish clearing herdr.tab on core.
+      let parked = false;
+      for (let left = 8000; left > 0; left -= 50) {
+        const goneFromPanes = !panes().some((x) => x.terminal === terminal);
+        const term = terminals().find((t) => t.address === terminal);
+        if (goneFromPanes && term?.state === "live" && !term.labels?.["herdr.tab"]) { parked = true; break; }
+        await cx.sleep(50);
+      }
+      if (!parked) {
+        notify({ title: "Couldn’t move pane to tab", body: "Timed out waiting for pane to detach.", level: "warning" });
+        return;
+      }
+      const targetSpace = spaceId ? spaces().find((s) => s.id === spaceId) : null;
+      if (targetSpace && !targetSpace.active) {
+        run("space.select", { id: targetSpace.id });
+        for (let left = 1000; left > 0; left -= 20) {
+          if (spaces().find((s) => s.id === targetSpace.id)?.active) break;
+          await cx.sleep(20);
+        }
+      }
+      run("terminal.keep", { terminal, place: "tab" });
+      for (let left = 5000; left > 0; left -= 50) {
+        const landed = panes().find((x) => x.terminal === terminal);
+        if (landed && landed.tab !== sourceTab) {
+          const tab = spaces().flatMap((s) => s.tabs).find((t) => t.id === landed.tab);
+          if (customName) run("tab.rename", { id: landed.tab, name: customName });
+          else if (tab && (tab.name === terminal || tab.name === bareTerminal)) run("tab.rename", { id: landed.tab, name: "" });
+          break;
+        }
+        await cx.sleep(50);
+      }
+    } finally {
+      detaching.delete(terminal);
+    }
+  });
+}
+
 // Cycle focus across panes within the active tab (wrapping at the ends).
 function stepPane(delta) {
   const f = focused();
@@ -83,6 +148,7 @@ function railToHidden(sidebar) {
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
+    this.detaching = new Set();
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
     // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w (layout:orca-* keys) and my-menu's tab Close.
     // Only the keys send no id, so only they ask first; menu and button clicks close at once.
@@ -94,6 +160,7 @@ export default class Tabs extends View {
         else if (c === "prev-pane") stepPane(-1);
         else if (c === "close-tab" || c.startsWith("close-tab:")) closeTab(c.slice("close-tab:".length), cx, c === "close-tab");
         else if (c === "close-pane" || c.startsWith("close-pane:")) closePane(c.slice("close-pane:".length), cx, c === "close-pane");
+        else if (c === "detach-pane" || c.startsWith("detach-pane:")) detachPane(c.slice("detach-pane:".length), cx, this.detaching);
       }
     });
   }
