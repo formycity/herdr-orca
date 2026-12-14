@@ -35,7 +35,7 @@ import { noteOf, openNote } from "./notes.js";
 import { SpaceAgents, inlineAgents, setInlineAgents } from "./space-agents.js";
 import { ORDER_KEY } from "./space-nav.js";
 import { groupTint, readGroups, groupsOn, isFolded, setFold, toggleFold, fileUnder, newGroupWith, openNameDialog, openProjectPicker, openGroupMenu, decorateFolderHeader } from "./groups.js";
-import { readMachines, refreshMachine, reloadMachine, migrateShared, unitMachineOf, dueRetries, retryWrite } from "./folders.js";
+import { attachFolderWorker, readMachines, refreshMachine, reloadMachine, migrateShared, unitMachineOf, dueRetries, retryWrite, reapStaleOps } from "./folders.js";
 import * as folderData from "./folders.js";
 import * as groupUi from "./groups.js";
 import { createIntent, claimSpaces, fileClaimedSpaces, pruneIntents } from "./file-new-space.js";
@@ -234,6 +234,7 @@ export class Spaces {
     this.refreshMachines(cx);
     // Folder lists are files on each machine: read each once, and watch each machine's
     // data folder so a list edited there (or in another Herdr window) shows up here.
+    attachFolderWorker(cx);
     migrateShared(readGroups(), cx);
     readMachines(this.allMachines(), cx);
     this.watchFolders(cx);
@@ -293,11 +294,12 @@ export class Spaces {
     this.wasVisible = visible;
   }
 
-  // A write that failed (machine asleep, no HOME) is tried again with a growing gap,
-  // so it does not wait for the next edit. Only while the window is visible.
-  retryFailedWrites() {
+  // A write that failed (machine asleep, no HOME) or hung is tried again with a growing gap,
+  // so it does not wait for the next edit. Reap stale ops even while hidden.
+  retryFailedWrites(cx) {
+    reapStaleOps();
     if (!window()?.visible) return;
-    for (const m of dueRetries()) retryWrite(m);
+    for (const m of dueRetries()) retryWrite(m, cx);
   }
 
   checkNew(cx) {
@@ -320,7 +322,7 @@ export class Spaces {
     this.fileNewSpaces(sp, checkouts.bySpace, cx);
     this.followFolders(sp, checkouts.bySpace, cx);
     this.reloadWhenVisible(cx, allMachines);
-    this.retryFailedWrites();
+    this.retryFailedWrites(cx);
     this.publishParents(sp, checkouts.bySpace);
     const groups = readGroups();
     this.publishFolderPaths(sp, checkouts.bySpace, groups);

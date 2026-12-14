@@ -91,7 +91,7 @@ function loadFolders(options = {}) {
     .replace(/^import [\s\S]*?;\r?\n/gm, "")
     .replace(/^export /gm, "")
     .replace(/^export \{[^}]*\};?$/gm, "")
-    + "\nObject.assign(globalThis, { readGroups, childrenOf, folderDepth, newGroupWith, deleteGroup, partOf, diskForm, parseText, readMachine, reloadMachine, setFold });";
+    + "\nObject.assign(globalThis, { readGroups, childrenOf, folderDepth, newGroupWith, deleteGroup, changeGroups, partOf, diskForm, parseText, readMachine, reloadMachine, refreshMachine, setFold, attachFolderWorker, reapStaleOps, dueRetries, retryWrite, hasFailedWrites });";
   const ctx = vm.createContext({ ...host });
   vm.runInContext(body, ctx);
   ctx.__files = files;
@@ -560,6 +560,247 @@ async function checkFailedWriteStaysAuthoritative() {
     "a failed write must not be re-read as the authoritative list");
 }
 
+// When the sidebar attaches its long-lived worker, edits (e.g. from a closing overlay)
+// delegate exec/read I/O into the worker's cx.spawn instead of running on the caller.
+async function checkWorkerOwnsWrites() {
+  const file = "/home/me/.config/herdr-app/data/folders.json";
+  let execCalls = 0;
+  const queued = [];
+  const ctx = loadFolders({
+    async exec({ name, args, files }) {
+      if (name === "printenv") return { code: 0, stdout: "/home/me\n" };
+      execCalls += 1;
+      const command = args?.[1] ?? "";
+      const target = command.match(/f='([^']*)'/)?.[1];
+      const body = command.match(/printf %s '([A-Za-z0-9+/=]+)'/)?.[1];
+      if (!target || body === undefined) return { code: 1, stdout: "" };
+      files.set(target, Buffer.from(body, "base64").toString("utf8"));
+      return { code: 0, stdout: "" };
+    },
+  });
+  ctx.__files.set(file, JSON.stringify({
+    version: 1,
+    groups: [{ id: "g1", name: "happeny", color: null, home: null, parent: null }],
+    projects: {},
+    folds: {},
+  }));
+  await ctx.readMachine("elo");
+
+  let workerRuns = 0;
+  let startedOuter = false;
+  const workerCx = {
+    spawn(fn) {
+      if (!startedOuter) {
+        startedOuter = true;
+        Promise.resolve().then(() => fn(workerCx));
+        return;
+      }
+      queued.push(() => {
+        workerRuns += 1;
+        return fn(workerCx);
+      });
+    },
+    notify() {},
+  };
+  ctx.attachFolderWorker(workerCx);
+  await settle();
+
+  const id = ctx.newGroupWith(null, "elo", "New folder", "elo");
+  ctx.changeGroups((s) => {
+    const g = s.groups.find((x) => x.id === id);
+    if (g) g.name = "ybbapp";
+  }, ["elo"]);
+  await settle();
+
+  // Before the sidebar worker runs its spawned child task, zero remote execs may have run.
+  assert.equal(execCalls, 0, "overlay edits must not run remote execs outside the sidebar worker");
+  assert.equal(queued.length, 1, "sidebar worker must enqueue one coalesced job for the touched machine");
+
+  while (queued.length) await queued.shift()();
+  await settle();
+
+  assert.equal(workerRuns, 1, "sidebar worker must execute the queued write");
+  assert.equal(execCalls, 1, "coalesced create+rename must land in one remote write");
+  const disk = JSON.parse(ctx.__files.get(file));
+  assert.equal(disk.groups.find((g) => g.id === id)?.name, "ybbapp",
+    "rename right after create must land on the remote file");
+}
+
+// Rapid edits while a write is in flight coalesce into one follow-up write, and dirty is
+// never cleared while newer edits are still unwritten.
+async function checkCoalescedEditsWhileWriting() {
+  const file = "/home/me/.config/herdr-app/data/folders.json";
+  let releaseFirst;
+  let firstStarted;
+  const holdFirst = new Promise((resolve) => (releaseFirst = resolve));
+  const waitFirst = new Promise((resolve) => (firstStarted = resolve));
+  let writeCount = 0;
+  let readCount = 0;
+  const ctx = loadFolders({
+    async read({ files }) {
+      readCount += 1;
+      return files.get(file) ?? null;
+    },
+    async exec({ name, args, opts, files }) {
+      if (name === "printenv") {
+        assert.ok(typeof opts?.timeout === "number" && opts.timeout > 0, "machineHome exec must pass timeout");
+        return { code: 0, stdout: "/home/me\n" };
+      }
+      assert.ok(typeof opts?.timeout === "number" && opts.timeout > 0, "writeMachine exec must pass timeout");
+      writeCount += 1;
+      const command = args?.[1] ?? "";
+      const target = command.match(/f='([^']*)'/)?.[1];
+      const body = command.match(/printf %s '([A-Za-z0-9+/=]+)'/)?.[1];
+      if (writeCount === 1) {
+        firstStarted();
+        await holdFirst;
+      }
+      files.set(target, Buffer.from(body, "base64").toString("utf8"));
+      return { code: 0, stdout: "" };
+    },
+  });
+  ctx.__files.set(file, JSON.stringify({
+    version: 1,
+    groups: [{ id: "h", name: "happeny", color: null, home: null, parent: null }],
+    projects: {},
+    folds: {},
+  }));
+  await ctx.readMachine("elo");
+
+  const id = ctx.newGroupWith(null, "elo", "New folder", "elo");
+  await waitFirst;
+  // Two more edits arrive while write #1 ("New folder") is still in flight.
+  ctx.changeGroups((s) => {
+    const g = s.groups.find((x) => x.id === id);
+    if (g) g.name = "ybbapp";
+  }, ["elo"]);
+  ctx.changeGroups((s) => {
+    const g = s.groups.find((x) => x.id === id);
+    if (g) g.parent = "h";
+  }, ["elo"]);
+
+  // Release write #1; a concurrent read must not see stale "New folder" overwrite memory.
+  const readsBefore = readCount;
+  releaseFirst();
+  await settle();
+
+  assert.equal(writeCount, 2, "edits during an in-flight write must coalesce into one follow-up write");
+  const disk = JSON.parse(ctx.__files.get(file));
+  assert.equal(disk.groups.find((g) => g.id === id)?.name, "ybbapp");
+  assert.equal(disk.groups.find((g) => g.id === id)?.parent, "h");
+  assert.equal(ctx.readGroups().groups.find((g) => g.id === id)?.name, "ybbapp");
+  assert.equal(readCount, readsBefore, "no extra reads needed while writes settle");
+}
+
+// A hung write (exec promise never settles) must be reaped so retries and later edits land,
+// and a late settlement of the zombie promise must not clobber newer state.
+async function checkHungWriteRecovers() {
+  const file = "/home/me/.config/herdr-app/data/folders.json";
+  let resolveZombie;
+  let attempts = 0;
+  const ctx = loadFolders({
+    async exec({ name, args, files }) {
+      if (name === "printenv") return { code: 0, stdout: "/home/me\n" };
+      attempts += 1;
+      if (attempts === 1) {
+        return new Promise((resolve) => (resolveZombie = resolve));
+      }
+      const command = args?.[1] ?? "";
+      const target = command.match(/f='([^']*)'/)?.[1];
+      const body = command.match(/printf %s '([A-Za-z0-9+/=]+)'/)?.[1];
+      files.set(target, Buffer.from(body, "base64").toString("utf8"));
+      return { code: 0, stdout: "" };
+    },
+  });
+  ctx.__files.set(file, JSON.stringify({
+    version: 1,
+    groups: [{ id: "g1", name: "New folder", color: null, home: null, parent: null }],
+    projects: {},
+    folds: {},
+  }));
+  await ctx.readMachine("elo");
+
+  // First edit hangs in exec.
+  ctx.changeGroups((s) => { s.groups[0].name = "ybbapp"; }, ["elo"]);
+  await settle();
+  assert.equal(attempts, 1);
+
+  // Another edit arrives while hung; disk is still stale.
+  ctx.changeGroups((s) => { s.groups[0].color = "ansi2"; }, ["elo"]);
+  assert.equal(JSON.parse(ctx.__files.get(file)).groups[0].name, "New folder");
+
+  // Reap after stale threshold -> schedules retry; once backoff elapses, dueRetries returns "elo".
+  const future = Date.now() + 25000;
+  ctx.reapStaleOps(future);
+  assert.equal(ctx.hasFailedWrites(), true, "reaped write must be recorded as failed for retry");
+  assert.deepEqual(Array.from(ctx.dueRetries(future + 5000)), ["elo"]);
+
+  ctx.retryWrite("elo");
+  await settle();
+  const disk = JSON.parse(ctx.__files.get(file));
+  assert.equal(disk.groups[0].name, "ybbapp", "retry after hung write must write latest name");
+  assert.equal(disk.groups[0].color, "ansi2", "retry must include edits made while hung");
+  assert.equal(ctx.hasFailedWrites(), false, "successful retry clears failed state");
+
+  // Late zombie settlement must be ignored and must not break subsequent writes.
+  resolveZombie({ code: 1, stdout: "" });
+  await settle();
+  assert.equal(ctx.hasFailedWrites(), false, "zombie failure must not re-mark machine failed");
+}
+
+// A hung remote poll (readTextFile never settles) must be reaped so polling resumes and
+// picks up remote edits instead of staying wedged in `polling` forever.
+async function checkHungReadRecovers() {
+  const file = "/home/me/.config/herdr-app/data/folders.json";
+  let resolveZombie;
+  let readCalls = 0;
+  const ctx = loadFolders({
+    async read({ files }) {
+      readCalls += 1;
+      if (readCalls === 2) {
+        return new Promise((resolve) => (resolveZombie = resolve));
+      }
+      return files.get(file) ?? null;
+    },
+  });
+  ctx.__files.set(file, JSON.stringify({
+    version: 1,
+    groups: [{ id: "g1", name: "old", color: null, home: null, parent: null }],
+    projects: {},
+    folds: {},
+  }));
+  await ctx.readMachine("elo");
+
+  const cx = { spawn: (fn) => Promise.resolve().then(() => fn(cx)), notify() {} };
+  ctx.refreshMachine("elo", cx);
+  await settle();
+  assert.equal(readCalls, 2);
+
+  // Remote file updates while read #2 is hung.
+  ctx.__files.set(file, JSON.stringify({
+    version: 1,
+    groups: [{ id: "g1", name: "fresh", color: null, home: null, parent: null }],
+    projects: {},
+    folds: {},
+  }));
+  ctx.reapStaleOps(Date.now() + 25000);
+  ctx.refreshMachine("elo", cx);
+  await settle();
+  assert.equal(ctx.readGroups().groups[0].name, "fresh",
+    "polling must resume after reaping a hung read");
+
+  // Late zombie read with stale text must be ignored.
+  resolveZombie(JSON.stringify({
+    version: 1,
+    groups: [{ id: "g1", name: "stale", color: null, home: null, parent: null }],
+    projects: {},
+    folds: {},
+  }));
+  await settle();
+  assert.equal(ctx.readGroups().groups[0].name, "fresh",
+    "a late zombie read must not overwrite newer state");
+}
+
 async function check() {
   checkNesting();
   checkFolderOwnership();
@@ -573,6 +814,10 @@ async function check() {
   await checkReadWriteOrdering();
   await checkWriteWaitsForRead();
   await checkFailedWriteStaysAuthoritative();
+  await checkWorkerOwnsWrites();
+  await checkCoalescedEditsWhileWriting();
+  await checkHungWriteRecovers();
+  await checkHungReadRecovers();
   const bodies = [
     ["pure ASCII", "Orca folders: notes, branches and tabs"],
     ["CJK", "文件夹 / 项目 / 工作树"],

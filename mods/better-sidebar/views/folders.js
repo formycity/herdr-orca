@@ -20,32 +20,44 @@ import { appHome, exec, readTextFile, setShared, shared, checking } from "herdr"
 const KEY = "better-sidebar.groups";
 const MIGRATED = "better-sidebar.folders.migrated";
 const FILE = "data/folders.json";
+const HOME_TIMEOUT_MS = 10000;
+const WRITE_TIMEOUT_MS = 15000;
+const STALE_WRITE_MS = 20000;
+const STALE_READ_MS = 20000;
 
 // Each machine's own folders, projects and folds in this window's words, by machine
 // (null is this computer). Only machines whose file has been read (or migrated) are here.
 const data = new Map();
 // Machines whose file has been read successfully once.
 const loaded = new Set();
-// Reads in flight, so a second caller in the same moment shares one read.
+// Reads in flight, keyed by machine: { id, startedAt, promise }.
 const reading = new Map();
-// One write chain per machine: a later write always lands after an earlier one.
-const writes = new Map();
-// The latest queued write per machine, or absent once it settles.
+// Active write per machine: { id, startedAt, promise }. Coalescing replaces a promise chain,
+// so rapid edits write the latest snapshot once and a hung exec cannot wedge future writes.
 const writing = new Map();
-// In-memory changes that are not on disk yet. A failed write stays here, so its old file
-// cannot replace the list this window is showing.
+// In-memory changes that are not confirmed on disk yet. A failed or timed-out write stays
+// here, so its old file cannot replace the list this window is showing.
 const dirty = new Set();
-// Bumped by a change, so a read that started before it cannot land stale data.
+// Bumped by a change, so a read that started before it cannot land stale data, and a write
+// finishing for an older version knows to write again with the latest snapshot.
 const versions = new Map();
 // Edits made before a machine's file was read: applied to the file's list once it arrives,
 // so the first edit never replaces folders this window has not seen.
 const pending = new Map();
 // HOME of each machine, once asked.
 const homes = new Map();
-// Writes that failed (machine offline, no HOME): the list stays in memory and is tried
-// again with a growing gap, so an unreachable machine is not hammered but also is not
-// waiting for the next edit to catch up.
+// Writes that failed (machine offline, no HOME, or timed out): the list stays in memory
+// and is tried again with a growing gap, so an unreachable machine is not hammered.
 const failed = new Map();
+// Monotonic token for reads, writes and polls so a late-settling stale op is ignored.
+let nextOpId = 0;
+// Long-lived worker owned by the sidebar copy (Spaces). Overlays (Groups dialogs/menus)
+// close immediately after calling changeGroups; delegating disk I/O to the sidebar copy
+// keeps closing overlays from cancelling or dropping host exec/read calls.
+const workQueue = new Set();
+let workerId = 0;
+let activeWorker = 0;
+let wakeWorker = null;
 // Reads wait for a migration that is deciding what these files should hold.
 let gate = Promise.resolve();
 
@@ -88,7 +100,7 @@ export async function machineHome(m) {
   if (homes.has(m)) return homes.get(m);
   let home = "";
   try {
-    const r = await exec("printenv", ["HOME"], on(m));
+    const r = await exec("printenv", ["HOME"], { ...on(m), timeout: HOME_TIMEOUT_MS });
     if (r.code === 0) home = r.stdout.trim();
   } catch {
     // Unreachable: ask again next time; this failure is not cached.
@@ -105,24 +117,48 @@ async function path(m) {
   return `${await machineHome(m)}/.config/herdr-app/${FILE}`;
 }
 
+// Clears writes or reads whose host promise never settled (e.g. a dropped remote exec or
+// closed copy), so the machine can retry and resume polling instead of wedging forever.
+export function reapStaleOps(now = Date.now()) {
+  for (const [m, op] of [...writing]) {
+    if (now - op.startedAt < STALE_WRITE_MS) continue;
+    writing.delete(m);
+    noteWrite(m, false, now);
+  }
+  for (const [m, op] of [...reading]) {
+    if (now - op.startedAt < STALE_READ_MS) continue;
+    reading.delete(m);
+    polling.delete(m);
+  }
+}
+
 // Reads one machine's file once and replaces only what that machine owns.
 // Reads m's file into memory; true when the list this window shows changed.
 function readOnce(m) {
-  if (reading.has(m)) return reading.get(m);
+  reapStaleOps();
+  const existing = reading.get(m);
+  if (existing) return existing.promise;
+  const id = ++nextOpId;
+  const op = { id, startedAt: Date.now(), promise: null };
+  reading.set(m, op);
   const read = (async () => {
     for (;;) {
       await gate;
+      reapStaleOps();
+      if (reading.get(m)?.id !== id) return false;
       // Never read the old file while this machine's new list is on its way to disk.
-      const pending = writing.get(m);
-      if (pending) {
-        await pending.catch(() => {});
+      const pendingWrite = writing.get(m);
+      if (pendingWrite) {
+        await pendingWrite.promise.catch(() => {});
+        if (reading.get(m)?.id !== id) return false;
         continue;
       }
-      // A failed write leaves the old file behind: keep the in-memory list until a retry
-      // succeeds rather than publishing that stale file.
+      // A dirty or failed write leaves the old file behind: keep the in-memory list until
+      // the latest write succeeds rather than publishing that stale file.
       if (dirty.has(m) || failed.has(m)) return false;
 
       const version = versions.get(m) ?? 0;
+      op.startedAt = Date.now();
       let text;
       try {
         text = await readTextFile(await path(m), on(m));
@@ -130,10 +166,14 @@ function readOnce(m) {
         // Unreachable or no HOME: keep what this machine last showed.
         return false;
       }
+      if (reading.get(m)?.id !== id) return false;
       // A write started or memory changed while reading: wait and read the settled file.
       if (writing.has(m) || dirty.has(m) || failed.has(m) || (versions.get(m) ?? 0) !== version) {
         const wait = writing.get(m);
-        if (wait) await wait.catch(() => {});
+        if (wait) {
+          await wait.promise.catch(() => {});
+          if (reading.get(m)?.id !== id) return false;
+        }
         continue;
       }
 
@@ -154,9 +194,11 @@ function readOnce(m) {
       if (changed) publish(readGroups());
       return changed;
     }
-  })();
-  reading.set(m, read);
-  return read.finally(() => reading.delete(m));
+  })().finally(() => {
+    if (reading.get(m)?.id === id) reading.delete(m);
+  });
+  op.promise = read;
+  return read;
 }
 
 export async function readMachine(m, cx) {
@@ -173,17 +215,19 @@ export async function readMachine(m, cx) {
 // remote poll can then run often without costing a window redraw every time.
 // One poll per machine at a time: a read that hangs (machine asleep, link down) must not
 // pile up a task every tick, since all mods share the runtime's host task limit.
-const polling = new Set();
+const polling = new Map();
 export function refreshMachine(m, cx) {
   if (checking()) return;
   m = machine(m);
+  reapStaleOps();
   if (polling.has(m)) return;
-  polling.add(m);
+  const token = ++nextOpId;
+  polling.set(m, token);
   cx.spawn(async (cx) => {
     try {
       if (await readOnce(m)) cx.notify();
     } finally {
-      polling.delete(m);
+      if (polling.get(m) === token) polling.delete(m);
     }
   });
 }
@@ -397,7 +441,7 @@ async function writeMachine(m, next) {
     // process's id, so a half-written file is never reused.
     const script = `f=${quote(file)}; d=${quote(dir)}; t="$d/../.folders.json.tmp."$$; mkdir -p "$d" ` +
       `&& printf %s ${quote(base64(body))} | base64 -d > "$t" && mv "$t" "$f"`;
-    const r = await exec("sh", ["-c", script], on(m));
+    const r = await exec("sh", ["-c", script], { ...on(m), timeout: WRITE_TIMEOUT_MS });
     return r.code === 0;
   } catch {
     // Offline or no HOME: the window keeps the change; a later edit writes it again.
@@ -405,29 +449,60 @@ async function writeMachine(m, next) {
   }
 }
 
-// Queues one write on machine m's chain. `gated` waits for a running migration first;
-// the migration's own writes skip that gate so they cannot wait on themselves.
-function queueWrite(m, next, gated = true) {
-  const snapshot = clone(next);
-  dirty.add(m);
-  const prev = writes.get(m) ?? Promise.resolve();
-  const run = prev.catch(() => {}).then(() => (gated ? gate : null))
-    .then(() => writeMachine(m, snapshot))
-    .then((ok) => {
-      noteWrite(m, ok);
-      if (ok) dirty.delete(m);
-      return ok;
-    });
-  const done = run.finally(() => {
-    if (writing.get(m) === done) writing.delete(m);
+// Writes machine m's latest in-memory snapshot, coalescing any edits that arrive while the
+// write is in flight so `dirty` is cleared only once the current version is on disk.
+function flushMachine(m, gated = true) {
+  reapStaleOps();
+  const existing = writing.get(m);
+  if (existing) return existing.promise;
+  if (!dirty.has(m)) return Promise.resolve(true);
+
+  const id = ++nextOpId;
+  const op = { id, startedAt: Date.now(), promise: null };
+  writing.set(m, op);
+  const run = (async () => {
+    if (gated) await gate;
+    for (;;) {
+      if (writing.get(m)?.id !== id) return false;
+      if (!dirty.has(m)) return true;
+      const next = data.get(m);
+      if (!next) {
+        dirty.delete(m);
+        failed.delete(m);
+        return true;
+      }
+      const snapVersion = versions.get(m) ?? 0;
+      const snapshot = clone(next);
+      op.startedAt = Date.now();
+      const ok = await writeMachine(m, snapshot);
+      if (writing.get(m)?.id !== id) return false;
+      if (!ok) {
+        noteWrite(m, false);
+        return false;
+      }
+      failed.delete(m);
+      if ((versions.get(m) ?? 0) === snapVersion) {
+        dirty.delete(m);
+        return true;
+      }
+      // A newer edit landed while this write was in flight: loop once more with latest data.
+    }
+  })().finally(() => {
+    if (writing.get(m)?.id === id) writing.delete(m);
   });
-  writing.set(m, done);
-  writes.set(m, done.catch(() => {}));
-  return done;
+  op.promise = run;
+  return run;
+}
+
+// Marks m dirty and flushes its latest state. `gated` waits for a running migration first;
+// the migration's own writes skip that gate so they cannot wait on themselves.
+function queueWrite(m, _next, gated = true) {
+  dirty.add(m);
+  return flushMachine(m, gated);
 }
 
 // A failed write backs off: 2s, 4s, 8s, ... up to a minute.
-function noteWrite(m, ok) {
+function noteWrite(m, ok, now = Date.now()) {
   if (ok) {
     failed.delete(m);
     return;
@@ -435,29 +510,93 @@ function noteWrite(m, ok) {
   dirty.add(m);
   const f = failed.get(m) ?? { attempts: 0, nextAt: 0 };
   f.attempts += 1;
-  f.nextAt = Date.now() + Math.min(60000, 2000 * 2 ** Math.min(f.attempts - 1, 5));
+  f.nextAt = now + Math.min(60000, 2000 * 2 ** Math.min(f.attempts - 1, 5));
   failed.set(m, f);
 }
 
-// Machines whose last write failed and whose next attempt is due.
-export function dueRetries() {
-  const now = Date.now();
-  return [...failed].filter(([, f]) => f.nextAt <= now).map(([m]) => m);
+function runMachineWork(m) {
+  if (loaded.has(m)) return flushMachine(m).then(() => false);
+  return readOnce(m).catch(() => false);
+}
+
+function requestWork(m) {
+  workQueue.add(m);
+  if (activeWorker) {
+    const wake = wakeWorker;
+    wakeWorker = null;
+    wake?.();
+    return;
+  }
+  workQueue.delete(m);
+  runMachineWork(m);
+}
+
+// Attaches the long-lived sidebar copy as the owner of disk reads/writes triggered by edits,
+// so short-lived overlays (dialogs and menus) never start remote execs on a closing copy.
+export function attachFolderWorker(cx) {
+  if (checking()) return;
+  const id = ++workerId;
+  activeWorker = id;
+  const prevWake = wakeWorker;
+  wakeWorker = null;
+  prevWake?.();
+  cx.spawn(async (cx) => {
+    try {
+      for (;;) {
+        if (activeWorker !== id) return;
+        if (workQueue.size) {
+          const batch = [...workQueue];
+          workQueue.clear();
+          for (const m of batch) {
+            cx.spawn(async (cx) => {
+              if (await runMachineWork(m)) cx.notify();
+            });
+          }
+        }
+        if (!workQueue.size) await new Promise((resolve) => { wakeWorker = resolve; });
+      }
+    } finally {
+      if (activeWorker === id) activeWorker = 0;
+    }
+  });
+}
+
+// Machines whose last write failed (and backoff is due), or that are dirty with no active write.
+export function dueRetries(now = Date.now()) {
+  reapStaleOps(now);
+  const out = new Set();
+  for (const [m, f] of failed) {
+    if (f.nextAt <= now && !writing.has(m)) out.add(m);
+  }
+  for (const m of dirty) {
+    if (!writing.has(m) && !failed.has(m) && !workQueue.has(m)) out.add(m);
+  }
+  return [...out];
 }
 
 // Tries a machine's latest list again; the caller (the list's own timer) decides when.
-export function retryWrite(m) {
+export function retryWrite(m, cx) {
   m = machine(m);
+  reapStaleOps();
   const next = data.get(m);
   if (!next || writing.has(m)) return;
-  queueWrite(m, next, false);
+  dirty.add(m);
+  if (cx?.spawn) {
+    cx.spawn(async () => {
+      await flushMachine(m, false);
+    });
+  } else if (activeWorker) {
+    requestWork(m);
+  } else {
+    flushMachine(m, false);
+  }
 }
 
 // Whether some machine's list still differs from its file.
 export const hasFailedWrites = () => failed.size > 0;
 
 // Applies a change to the in-memory machine views first, publishes it once, then writes
-// the touched machines in order.
+// the touched machines via the long-lived sidebar worker (or directly in standalone checks).
 export function changeGroups(fn, ms) {
   const next = clone(readGroups());
   const before = JSON.stringify(next);
@@ -472,20 +611,11 @@ export function changeGroups(fn, ms) {
     versions.set(m, (versions.get(m) ?? 0) + 1);
     // Until the file has been read, replay the edit onto the file's own list once it arrives
     // (see drainPending). Writing now would replace folders this window has never seen.
-    if (!loaded.has(m)) pending.set(m, [...(pending.get(m) ?? []), fn]);
+    if (loaded.has(m)) dirty.add(m);
+    else pending.set(m, [...(pending.get(m) ?? []), fn]);
   }
   publish(readGroups());
-  for (const m of touched) {
-    if (loaded.has(m)) {
-      // A read in flight would otherwise replace this fresh edit with the file it is reading;
-      // it retries and ends up reading what this write produced.
-      queueWrite(m, data.get(m));
-    } else {
-      // A machine with no read yet (including no file at all) is read first; its pending edit
-      // is applied to what the file holds and written from there.
-      readOnce(m).catch(() => {});
-    }
-  }
+  for (const m of touched) requestWork(m);
 }
 
 // Applies edits made while machine m's file was still unknown, now that it is read.

@@ -5,6 +5,10 @@ This mod is Better Sidebar 3.0.0 from [munza/herdr-mods](https://github.com/munz
 
 Modified files:
 
+- `views/folders.js` and `views/spaces.js` run folder disk reads/writes through a
+  long-lived sidebar worker (so closing dialogs/menus cannot drop remote `exec` calls),
+  coalesce rapid edits by version, pass explicit `exec` timeouts, and reap stalled reads
+  and writes so retries and remote polling recover automatically.
 - `views/spaces.js` docks the drag drop zones (`Take out of folder` / `New folder`) below
   the scrollable list while dragging so they never overlap bottom rows or lose pointer hits
   to rows underneath, activates dragging after 4 px of movement, and hides tooltips during drag.
