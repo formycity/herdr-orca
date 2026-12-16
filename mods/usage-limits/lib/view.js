@@ -80,6 +80,7 @@ export function cardModel(states, now, providers = PROVIDERS, remaining = false)
       g.age = lastGood ? `Last reading ${ago(lastGood.observedAt, now)}` : null;
       g.rows = (lastGood?.windows ?? []).map((w) => cardRow(w, now, remaining));
     }
+    if (g.rows.length === 0) continue;
     groups.push(g);
   }
   return { groups, empty: groups.length === 0 };
@@ -108,8 +109,9 @@ export function barModel(states, prefs, now, providers = PROVIDERS) {
       source = st.lastGood;
     }
     const segments = (source?.windows ?? [])
-      .filter((w) => isShown(prefs, p.id, w.id))
+      .filter((w) => isShown(prefs, p.id, w.id, w.barDefault !== false))
       .map((w) => segmentView(w, now, prefs.showResetTime, prefs.showRemaining));
+    if (segments.length === 0) continue;
     const dim = mark === "!" || (source != null && now - source.observedAt > STALE_AFTER);
     groups.push({ providerId: p.id, name: p.name, icon: p.icon, mark, dim, segments });
   }

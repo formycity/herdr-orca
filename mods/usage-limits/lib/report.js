@@ -1,9 +1,9 @@
 // Shapes shared by every provider.
 //
-// Window: { id, short, long, percent (0–100), resetsAt (epoch s | null), durationSec (s | null) }
+// Window: { id, short, long, percent (0–100), resetsAt (epoch s | null), durationSec (s | null), barDefault?: false }
 // Report: { status: "ok" | "unavailable" | "error", message, plan, observedAt (epoch s), source, windows }
 
-export function makeWindow({ id, short, long, percent, resetsAt = null, durationSec = null }) {
+export function makeWindow({ id, short, long, percent, resetsAt = null, durationSec = null, barDefault = true }) {
   return {
     id,
     short,
@@ -11,6 +11,7 @@ export function makeWindow({ id, short, long, percent, resetsAt = null, duration
     percent: Math.round(Number(percent)),
     resetsAt: resetsAt == null ? null : Math.floor(Number(resetsAt)),
     durationSec,
+    ...(barDefault === false ? { barDefault: false } : {}),
   };
 }
 

@@ -1,38 +1,48 @@
-// Usage limits: every Claude Code / Codex limit window in the status bar, and one
+// Usage limits: every Claude Code / Codex / Antigravity limit window in the status bar, and one
 // panel on hover: the details, and behind ⚙ the checkboxes to choose what shows.
 //
-// Data comes from small helpers that run the CLIs themselves (helpers/*.sh);
-// this mod never reads a token. Everything below main.js is pure and tested.
+// Each machine runs its own local CLIs (helpers/*.sh) and publishes its visible subscriptions to
+// data/usage-limits.json. Other connected machines read that file read-only and show each
+// machine in its own separated section.
 import { View, div, image, svg } from "gpui-kit";
 import { HoverCard, h_flex, v_flex } from "gpui-base";
-import { exec, focused, theme, props, shared, setShared, appHome } from "herdr";
+import { exec, focused, machines, theme, props, shared, setShared, appHome, readTextFile, writeTextFile, checking } from "herdr";
 import { PROVIDERS } from "./providers/index.js";
-import { barModel, cardModel, chooseDensity, panelOnEnter } from "./lib/view.js";
-import { effectivePrefs, isOnBar, isShown, toggleOnBar, toggleProvider, toggleShowBars, toggleShowRemaining, toggleShowResetTime, toggleWindow } from "./lib/prefs.js";
+import { panelOnEnter } from "./lib/view.js";
+import { effectivePrefs, isMachineShown, isOnBar, isShown, toggleMachine, toggleOnBar, toggleProvider, toggleShowBars, toggleShowRemaining, toggleShowResetTime, toggleWindow } from "./lib/prefs.js";
 import { parseSession, sessionOnBar, sessionView } from "./lib/session.js";
 import { nextState } from "./lib/state.js";
+import { SNAPSHOT_FILE, buildSnapshot, machineBarModels, machineCardModels, parseSnapshot } from "./lib/sync.js";
 
 const MOD = "usage-limits";
 const KEY_STATE = "usage-limits.state";
 const KEY_PREFS = "usage-limits.prefs";
 const KEY_REFRESH = "usage-limits.refresh";
-const FETCH_EVERY = 5 * 60;       // s, installed providers
-const MISSING_EVERY = 60 * 60;    // s, not-installed providers
+const KEY_REMOTES = "usage-limits.remotes";
+const REMOTE_HOMES_SHARED = "my-pane.remote-homes";
+const FETCH_EVERY = 5 * 60;       // s, installed local providers
+const MISSING_EVERY = 60 * 60;    // s, not-installed local providers
+const REMOTE_EVERY = 60;          // s, read-only poll of remote data/usage-limits.json
+const STALE_READ_MS = 20 * 1000;  // ms, reap wedged remote reads
+const HOME_TIMEOUT_MS = 10 * 1000;
 const REFRESH_COOLDOWN = 30;      // s
-const SESSION_EVERY = 10 * 1000;   // ms, at most this often on hover
+const SESSION_EVERY = 10 * 1000;  // ms, at most this often on hover
 const AGENTS = { "claude-code": "claude", codex: "codex" }; // Herdr's app name → session.sh
-const BAR_W = 30;
 const PANEL_W = 360;
 const PANEL_BAR_W = 96;
 // The percent column fits "100%", or "100% left" when showing what remains.
 const PCT_W = { used: 40, remaining: 66 };
 const SESSION_BAR_W = 60;
-const LEFT_W = 48;                   // the time-left column in the panel
-const PANEL_OPEN_DELAY = 350;       // ms, so passing over the bar doesn't flash it
-const PANEL_CLOSE_DELAY = 300;      // ms, lets the pointer cross from the bar to the card
+const LEFT_W = 48;                // the time-left column in the panel
+const PANEL_OPEN_DELAY = 350;     // ms, so passing over the bar doesn't flash it
+const PANEL_CLOSE_DELAY = 300;    // ms, lets the pointer cross from the bar to the card
 
 const now = () => Math.floor(Date.now() / 1000);
 const states = () => shared(KEY_STATE) ?? {};
+const remotes = () => {
+  const raw = shared(KEY_REMOTES);
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+};
 
 function levelColor(level, t) {
   if (level === "hot") return t.ansi1 ?? t.blocked;
@@ -42,13 +52,28 @@ function levelColor(level, t) {
 
 const textColor = (level, text, t) => (level === "ok" ? (text === "—" ? t.dim : t.foreground) : levelColor(level, t));
 
-// The bar's limit numbers always wear their level, green included; the panel's only when amber or red.
-const limitColor = (level, text, t) => (text === "—" ? t.dim : levelColor(level, t));
-
 function usageBar(width, fill, tick, color, t) {
   return div().relative().w(width).h(6).rounded(3).bg(t.raised).flex_none()
     .child(div().absolute().left(0).top(0).h(6).rounded(3).w(Math.round(width * fill)).bg(color))
     .when(tick != null, (b) => b.child(div().absolute().top(-1).left(Math.round(width * tick)).w(1).h(8).bg(t.foreground).opacity(0.75)));
+}
+
+async function writeLocalSnapshot(text) {
+  const file = `${appHome().replace(/\/$/, "")}/${SNAPSHOT_FILE}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const expected = await readTextFile(file).catch(() => null);
+    if (expected === text) return true;
+    try {
+      await writeTextFile(file, text, expected);
+      return true;
+    } catch {
+      if (attempt === 0) {
+        const dir = file.slice(0, file.lastIndexOf("/"));
+        await exec("mkdir", ["-p", dir]).catch(() => {});
+      }
+    }
+  }
+  return false;
 }
 
 export default class UsageLimits extends View {
@@ -60,11 +85,119 @@ export default class UsageLimits extends View {
     this.session = null;   // { data: Session, title } or null
     this.sessionAt = 0;    // ms, last session read
     this.sessionBusy = false;
-    this.lastFetch = {};   // providerId → epoch s of last attempt
-    this.busy = {};        // providerId → fetch in flight
+    this.lastFetch = {};   // providerId → epoch s of last local attempt
+    this.busy = {};        // providerId → local fetch in flight
+    this.publishing = false;
+    this.publishDirty = false;
+    this.remoteHomes = {};     // machine → remote HOME path
+    this.remoteReading = {};   // machine → ms startedAt
+    this.remoteLastRead = {};  // machine → epoch s
     this.seenRefresh = shared(KEY_REFRESH) ?? 0;
-    this.tick(cx, true);
-    cx.timer.every(60 * 1000, (cx) => this.tick(cx, false));
+    if (!checking()) {
+      this.publishLocal(cx);
+      this.tick(cx, true);
+      cx.timer.every(60 * 1000, (cx) => this.tick(cx, false));
+    }
+  }
+
+  // Only this machine writes its own data/usage-limits.json (other machines read it read-only).
+  publishLocal(cx) {
+    if (checking()) return;
+    this.publishDirty = true;
+    if (this.publishing) return;
+    this.publishing = true;
+    cx.spawn(async () => {
+      try {
+        while (this.publishDirty) {
+          this.publishDirty = false;
+          const body = JSON.stringify(buildSnapshot(states(), this.prefs()), null, 2) + "\n";
+          await writeLocalSnapshot(body);
+        }
+      } finally {
+        this.publishing = false;
+      }
+    });
+  }
+
+  connectedRemotes() {
+    return machines()
+      .filter((m) => m.name != null && m.layout !== "unavailable")
+      .map((m) => m.name)
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  activeRemotes() {
+    const all = remotes();
+    const out = {};
+    for (const name of this.connectedRemotes()) {
+      if (all[name]) out[name] = all[name];
+    }
+    return out;
+  }
+
+  async resolveRemoteHome(machine) {
+    if (this.remoteHomes[machine]) return this.remoteHomes[machine];
+    const fromShared = shared(REMOTE_HOMES_SHARED)?.[machine];
+    const candidate = Array.isArray(fromShared) ? fromShared[0] : fromShared;
+    if (typeof candidate === "string" && candidate.trim()) {
+      this.remoteHomes[machine] = candidate.trim().replace(/\/+$/, "");
+      return this.remoteHomes[machine];
+    }
+    try {
+      const r = await exec("printenv", ["HOME"], { on: machine, timeout: HOME_TIMEOUT_MS });
+      if (r.code === 0 && r.stdout.trim()) {
+        this.remoteHomes[machine] = r.stdout.trim().replace(/\/+$/, "");
+        return this.remoteHomes[machine];
+      }
+    } catch {
+      // Unreachable: ask again next poll.
+    }
+    return null;
+  }
+
+  // Read-only poll of a connected remote machine's data/usage-limits.json.
+  readRemote(machine, cx) {
+    if (checking() || !machine) return;
+    const started = this.remoteReading[machine];
+    if (started && Date.now() - started < STALE_READ_MS) return;
+    const token = Date.now();
+    this.remoteReading[machine] = token;
+    this.remoteLastRead[machine] = now();
+    cx.spawn(async (cx) => {
+      try {
+        const homeDir = await this.resolveRemoteHome(machine);
+        if (!homeDir) return;
+        const text = await readTextFile(`${homeDir}/.config/herdr-app/${SNAPSHOT_FILE}`, { on: machine });
+        const prev = remotes();
+        let next = prev[machine] ?? null;
+        if (text === null) {
+          next = null;
+        } else {
+          const parsed = parseSnapshot(text);
+          if (!parsed) return; // keep last good snapshot on invalid/partial file
+          next = parsed;
+        }
+        if (JSON.stringify(prev[machine] ?? null) !== JSON.stringify(next)) {
+          const updated = { ...prev };
+          if (next) updated[machine] = next;
+          else delete updated[machine];
+          setShared(KEY_REMOTES, updated);
+          cx.notify();
+        }
+      } catch {
+        // Unreachable: keep the last snapshot while connected.
+      } finally {
+        if (this.remoteReading[machine] === token) delete this.remoteReading[machine];
+      }
+    });
+  }
+
+  pollRemotes(cx, force) {
+    if (checking()) return;
+    const t = now();
+    for (const name of this.connectedRemotes()) {
+      if (force || t - (this.remoteLastRead[name] ?? 0) >= REMOTE_EVERY) this.readRemote(name, cx);
+    }
   }
 
   // Fetch whatever is due, then redraw (countdowns and pace move every minute).
@@ -74,12 +207,13 @@ export default class UsageLimits extends View {
       const every = st[p.id]?.installed === false ? MISSING_EVERY : FETCH_EVERY;
       if (force || now() - (this.lastFetch[p.id] ?? 0) >= every) this.fetch(p, cx);
     }
+    this.pollRemotes(cx, force);
     this.readSession(cx);
     cx.notify();
   }
 
   fetch(p, cx) {
-    if (this.busy[p.id]) return;
+    if (checking() || this.busy[p.id]) return;
     this.busy[p.id] = true;
     this.lastFetch[p.id] = now();
     cx.spawn(async (cx) => {
@@ -93,6 +227,7 @@ export default class UsageLimits extends View {
       }
       this.busy[p.id] = false;
       setShared(KEY_STATE, { ...states(), [p.id]: next });
+      this.publishLocal(cx);
       cx.notify();
     });
   }
@@ -100,7 +235,7 @@ export default class UsageLimits extends View {
   // Terminal → its agent's process → that process's session. Any step failing means
   // no block at all: another session's numbers would be worse than none.
   readSession(cx) {
-    if (this.sessionBusy) return; // a hung hc mustn't pile up; it re-reads below if focus moved
+    if (checking() || this.sessionBusy) return; // a hung hc mustn't pile up; it re-reads below if focus moved
     const terminal = this.terminal;
     this.sessionAt = Date.now();
     if (!terminal) {
@@ -165,41 +300,58 @@ export default class UsageLimits extends View {
 
   // ---------- status bar ----------
 
-  segment(s, density, t) {
-    const color = levelColor(s.level, t);
-    return h_flex().gap(5).items_center().flex_none()
-      .when(density < 2, (e) => e.child(div().text_size(10.5).text_color(t.dim).child(s.short)))
-      .when(density === 0, (e) => e.child(usageBar(BAR_W, s.fill, s.tick, color, t)))
-      .child(div().whitespace_nowrap().text_color(limitColor(s.level, s.text, t)).child(density === 3 ? s.brief : s.text));
+  machineTag(m, t) {
+    return h_flex()
+      .flex_none()
+      .gap(4)
+      .px(5)
+      .py(1)
+      .rounded(4)
+      .bg(t.raised)
+      .items_center()
+      .text_size(10.5)
+      .text_color(t.muted)
+      .child(svg(`mods/workspace-chrome/${m.remote ? "server" : "monitor"}.svg`).size(10).flex_none().text_color(t.dim))
+      .child(m.label);
   }
 
   renderBar(cx) {
     const t = theme();
     const st = states();
+    const active = this.activeRemotes();
     const prefs = this.prefs();
-    const model = barModel(st, prefs, now());
+    const bar = machineBarModels(st, active, prefs, now());
     const numbers = sessionOnBar(this.session?.data, prefs);
     const numbersWidth = numbers.reduce((w, n) => w + 7 * n.text.length + 14, numbers.length ? 14 : 0);
-    const density = chooseDensity(model, this.width ? this.width - 24 - numbersWidth : Infinity, prefs.showBars);
     const left = props()?.align === "left";
     const root = h_flex().id("root").size_full().px(12).gap(10).items_center().overflow_hidden()
       .when(left, (e) => e.justify_start()).when(!left, (e) => e.justify_end())
       .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .on_size_change((size, cx) => { this.width = size.width; cx.notify(); });
     // Only the limits themselves open the panel, not the empty rest of the block.
-    const content = h_flex().id("ul-content").gap(18).items_center().flex_none().on_hover((on, cx) => this.hover(on, cx))
+    const content = h_flex().id("ul-content").gap(14).items_center().flex_none().on_hover((on, cx) => this.hover(on, cx))
       .child(div().flex_none().text_color(t.dim).child(prefs.showRemaining ? "Remaining" : "Used"));
-    const showBars = prefs.showBars && this.compactWidth(model, numbersWidth, true) <= this.width - 70;
+    const showBars = prefs.showBars && this.compactWidth(bar, numbersWidth, true) <= this.width - 70;
     if (numbers.length) {
       content.child(h_flex().gap(10).items_center().flex_none()
         .children(numbers.map((n) => div().whitespace_nowrap().text_color(textColor(n.level, n.text, t)).child(n.text))));
-      if (!model.empty) content.child(div().w(1).h(14).bg(t.border).flex_none());
+      if (!bar.empty) content.child(div().w(1).h(14).bg(t.border).flex_none());
     }
-    if (model.empty) content.child(div().id("ul-empty").child(svg(`mods/${MOD}/icons/gauge.svg`).size(14)));
-    model.groups.forEach((g) => content.child(this.compactGroup(g, showBars, t)));
-    const panel = cardModel(st, now(), undefined, prefs.showRemaining);
+    if (bar.empty) {
+      content.child(div().id("ul-empty").child(svg(`mods/${MOD}/icons/gauge.svg`).size(14)));
+    } else {
+      const showMachineLabels = bar.machines.length > 1 || bar.machines[0].remote;
+      bar.machines.forEach((m, i) => {
+        if (i > 0) content.child(div().w(1).h(14).bg(t.border).flex_none());
+        const section = h_flex().id(`ul-m-${m.id ?? "local"}`).gap(12).items_center().flex_none();
+        if (showMachineLabels) section.child(this.machineTag(m, t));
+        m.groups.forEach((g) => section.child(this.compactGroup(g, showBars, t, m.id ?? "local")));
+        content.child(section);
+      });
+    }
+    const panel = machineCardModels(st, active, now(), undefined, prefs.showRemaining);
     // With no CLI installed there are no limits to show, so settings are all there is.
-    const body = this.panel === "settings" || panel.empty ? this.settings(!panel.empty, t) : this.limits(panel, t);
+    const body = this.panel === "settings" || panel.empty ? this.settings(!panel.empty, cx, t) : this.limits(panel, t);
     const cooling = this.cooling();
     return root.child(HoverCard.new("ul-panel").anchor(left ? "bottom_left" : "bottom_right").open_delay(PANEL_OPEN_DELAY).close_delay(PANEL_CLOSE_DELAY)
       .trigger(content)
@@ -208,20 +360,26 @@ export default class UsageLimits extends View {
   }
 
   // Rough width of the compact bar, to drop the bars first when it doesn't fit.
-  compactWidth(model, extra, bars) {
-    return model.groups.reduce((w, g) => w + 37 + (bars ? 50 : 0)
-      + g.segments.reduce((a, s) => a + 6.8 * s.compact.length + 18, 0), 80 + extra);
+  compactWidth(bar, extra, bars) {
+    const multi = bar.machines.length > 1;
+    return bar.machines.reduce((total, m, i) => {
+      const prefix = multi || m.remote ? 28 + 6.5 * m.label.length : 0;
+      const sep = i > 0 ? 18 : 0;
+      const groupsW = m.groups.reduce((w, g) => w + 34 + (bars ? 50 : 0)
+        + g.segments.reduce((a, s) => a + 6.8 * s.compact.length + 16, 0), 0);
+      return total + sep + prefix + groupsW;
+    }, 80 + extra);
   }
 
   // Icon, one bar for the first window, then every window as text joined by ·.
-  compactGroup(g, showBars, t) {
+  compactGroup(g, showBars, t, machineKey) {
     const first = g.segments[0];
     const parts = [];
     g.segments.forEach((s, i) => {
       if (i > 0) parts.push(div().text_color(t.dim).child("·"));
       parts.push(div().whitespace_nowrap().text_color(s.level === "ok" ? (s.text === "—" ? t.dim : t.foreground) : levelColor(s.level, t)).child(s.compact));
     });
-    return h_flex().id(`ul-${g.providerId}`).gap(8).items_center().flex_none().opacity(g.dim ? 0.55 : 1)
+    return h_flex().id(`ul-${machineKey}-${g.providerId}`).gap(8).items_center().flex_none().opacity(g.dim ? 0.55 : 1)
       .child(image(g.icon).size(14))
       .when(g.mark != null, (e) => e.child(div().text_color(t.dim).child(g.mark)))
       .when(showBars && first != null, (e) => e.child(usageBar(44, first.fill, null, first.level === "ok" ? t.muted : levelColor(first.level, t), t)))
@@ -230,9 +388,9 @@ export default class UsageLimits extends View {
 
   // ---------- panel: limits ----------
 
-  cardRow(r, providerId, t) {
+  cardRow(r, keyPrefix, t) {
     return v_flex().gap(3)
-      .child(h_flex().id(`ul-row-${providerId}-${r.id}`).gap(8).items_center()
+      .child(h_flex().id(`ul-row-${keyPrefix}-${r.id}`).gap(8).items_center()
         .when(r.hint != null, (e) => e.tooltip(r.hint))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(r.long))
         .child(usageBar(PANEL_BAR_W, r.fill, r.tick, levelColor(r.level, t), t))
@@ -241,7 +399,7 @@ export default class UsageLimits extends View {
       .when(r.detail !== "", (e) => e.child(div().text_size(11).text_color(t.dim).truncate().child(r.detail)));
   }
 
-  cardGroup(g, t) {
+  cardGroup(g, machineKey, t) {
     return v_flex().gap(8)
       .child(h_flex().gap(6).items_center()
         .child(image(g.icon).size(13))
@@ -250,7 +408,7 @@ export default class UsageLimits extends View {
         .child(div().flex_1())
         .child(div().min_w(0).truncate().text_size(11).text_color(g.failed ? levelColor("hot", t) : t.dim).child(g.status)))
       .when(g.age != null, (e) => e.child(div().text_size(11).text_color(t.dim).child(g.age)))
-      .child(v_flex().gap(6).opacity(g.dim ? 0.55 : 1).children(g.rows.map((r) => this.cardRow(r, g.providerId, t))));
+      .child(v_flex().gap(6).opacity(g.dim ? 0.55 : 1).children(g.rows.map((r) => this.cardRow(r, `${machineKey}-${g.providerId}`, t))));
   }
 
   sessionBlock(v, t) {
@@ -278,12 +436,24 @@ export default class UsageLimits extends View {
 
   limits(model, t) {
     const body = this.shell(t);
-    model.groups.forEach((g) => body.child(this.cardGroup(g, t)));
+    const showHeaders = model.machines.length > 1 || (model.machines[0]?.remote ?? false);
+    model.machines.forEach((m, i) => {
+      const section = v_flex().gap(12)
+        .when(i > 0, (e) => e.pt(12).border_t(1).border_color(t.border));
+      if (showHeaders) {
+        section.child(h_flex().gap(6).items_center()
+          .child(svg(`mods/workspace-chrome/${m.remote ? "server" : "monitor"}.svg`).size(12).flex_none().text_color(t.dim))
+          .child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child(m.label))
+          .when(m.remote, (e) => e.child(div().text_size(10).text_color(t.dim).child("read-only"))));
+      }
+      m.groups.forEach((g) => section.child(this.cardGroup(g, m.id ?? "local", t)));
+      body.child(section);
+    });
     const session = sessionView(this.session?.data, this.session?.title);
     if (session) body.child(v_flex().pt(10).border_t(1).border_color(t.border).child(this.sessionBlock(session, t)));
     const cooling = this.cooling();
     return body.child(h_flex().gap(2).items_center()
-      .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child("Data: claude and codex CLIs, numbers from session logs."))
+      .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child("Local CLIs · remotes read data/usage-limits.json."))
       .child(this.iconButton("ul-refresh", "refresh", cooling ? "Refreshing…" : "Refresh now", !cooling, (cx) => this.refresh(cx), t))
       .child(this.iconButton("ul-settings", "gear", "Settings", true, (cx) => this.show("settings", cx), t)));
   }
@@ -293,36 +463,52 @@ export default class UsageLimits extends View {
   check(id, on, label, onToggle, t, indent = 0, extra = null) {
     return h_flex().id(id).gap(8).items_center().pl(indent).py(3).rounded(4).cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { onToggle(); cx.notify(); })
+      .on_click((_e, cx) => { onToggle(cx); cx.notify(); })
       .child(div().size(13).rounded(3).border(1).border_color(on ? t.accent : t.input).bg(on ? t.accent : t.popover)
         .flex().items_center().justify_center().text_size(9).text_color(t.accent_foreground).child(on ? "✓" : ""))
       .children(label)
       .when(extra != null, (e) => e.child(div().text_color(t.dim).truncate().child(extra)));
   }
 
-  settings(canGoBack, t) {
+  settings(canGoBack, cx, t) {
     const prefs = this.prefs();
     const st = states();
-    const save = (p) => setShared(KEY_PREFS, p);
+    const save = (p, publish = false) => {
+      setShared(KEY_PREFS, p);
+      if (publish) this.publishLocal(cx);
+    };
     const rows = [];
     for (const p of PROVIDERS) {
       const s = st[p.id] ?? {};
       const on = isShown(prefs, p.id);
       const reason = s.installed === false ? "not installed" : s.report && s.report.status !== "ok" ? s.report.message : null;
       rows.push(this.check(`p-${p.id}`, on, [image(p.icon).size(13), div().text_color(s.installed === false ? t.dim : t.foreground).child(p.name)],
-        () => save(toggleProvider(this.prefs(), p.id)), t, 0, reason));
+        () => save(toggleProvider(this.prefs(), p.id), true), t, 0, reason));
       const windows = (s.report?.status === "ok" ? s.report : s.lastGood)?.windows ?? [];
       for (const w of windows) {
-        rows.push(this.check(`w-${p.id}-${w.id}`, on && isShown(prefs, p.id, w.id), [div().text_color(on ? t.muted : t.dim).child(w.long)],
-          () => save(toggleWindow(this.prefs(), p.id, w.id)), t, 21));
+        const def = w.barDefault !== false;
+        rows.push(this.check(`w-${p.id}-${w.id}`, on && isShown(prefs, p.id, w.id, def), [div().text_color(on ? t.muted : t.dim).child(w.long)],
+          () => save(toggleWindow(this.prefs(), p.id, w.id, def), true), t, 21));
       }
     }
+    const connected = this.connectedRemotes();
+    const allRemotes = remotes();
     return this.shell(t)
       .child(h_flex().gap(6).items_center().h(24)
         .when(canGoBack, (e) => e.child(this.iconButton("ul-back", "back", "Back to limits", true, (cx) => this.show("limits", cx), t)))
         .child(div().font_semibold().child("Settings")))
-      .child(div().text_size(11).text_color(t.dim).child("What the bar shows. This panel always shows everything."))
+      .child(div().text_size(11).text_color(t.dim).child("This computer's bar & shared subscriptions."))
       .child(v_flex().gap(1).children(rows))
+      .when(connected.length > 0, (e) => e
+        .child(div().h(1).bg(t.border).flex_none())
+        .child(v_flex().gap(1)
+          .child(div().font_semibold().pb(3).child("Remote machines (read-only)"))
+          .children(connected.map((name) => {
+            const hasData = Boolean(allRemotes[name] && Object.keys(allRemotes[name].states ?? {}).length > 0);
+            return this.check(`m-${name}`, isMachineShown(prefs, name),
+              [svg("mods/workspace-chrome/server.svg").size(12).text_color(t.dim), div().text_color(t.foreground).child(name)],
+              () => save(toggleMachine(this.prefs(), name)), t, 0, hasData ? null : "no shared data");
+          }))))
       .child(div().h(1).bg(t.border).flex_none())
       .child(this.check("opt-reset-time", prefs.showResetTime, [div().text_color(t.foreground).child("Always show time to reset")],
         () => save(toggleShowResetTime(this.prefs())), t))
@@ -338,7 +524,7 @@ export default class UsageLimits extends View {
           return this.check(`s-${row}`, isOnBar(prefs, row), [div().text_color(t.foreground).child(name)],
             () => save(toggleOnBar(this.prefs(), row)), t);
         })))
-      .child(div().text_size(10.5).text_color(t.dim).child("Data: claude and codex CLIs, numbers from session logs."));
+      .child(div().text_size(10.5).text_color(t.dim).child("Each machine owns its data/usage-limits.json."));
   }
 
   render(cx) {
@@ -348,10 +534,16 @@ export default class UsageLimits extends View {
       this.session = null;
       this.readSession(cx);
     }
+    if (!checking()) {
+      for (const name of this.connectedRemotes()) {
+        if (!this.remoteLastRead[name]) this.readRemote(name, cx);
+      }
+    }
     const asked = shared(KEY_REFRESH) ?? 0;
     if (asked !== this.seenRefresh) {
       this.seenRefresh = asked;
       for (const p of PROVIDERS) this.fetch(p, cx);
+      this.pollRemotes(cx, true);
     }
     return this.renderBar(cx);
   }

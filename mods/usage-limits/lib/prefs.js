@@ -8,6 +8,8 @@
 const normalize = (p) => ({
   hidden: [...(p?.hidden ?? [])],
   hiddenWindows: [...(p?.hiddenWindows ?? [])],
+  shownWindows: [...(p?.shownWindows ?? [])],
+  hiddenMachines: [...(p?.hiddenMachines ?? [])],
   showResetTime: p?.showResetTime === true,
   showBars: p?.showBars !== false,
   showRemaining: p?.showRemaining === true,
@@ -19,9 +21,15 @@ export function effectivePrefs(saved, props) {
   return normalize(saved ?? props);
 }
 
-export function isShown(prefs, providerId, windowId) {
+export function isShown(prefs, providerId, windowId, defaultShown = true) {
   if (prefs.hidden.includes(providerId)) return false;
-  return windowId == null || !prefs.hiddenWindows.includes(`${providerId}:${windowId}`);
+  if (windowId == null) return true;
+  const key = `${providerId}:${windowId}`;
+  return defaultShown ? !prefs.hiddenWindows.includes(key) : prefs.shownWindows.includes(key);
+}
+
+export function isMachineShown(prefs, machineId) {
+  return machineId == null || !(prefs?.hiddenMachines ?? []).includes(machineId);
 }
 
 const flip = (list, item) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
@@ -30,8 +38,16 @@ export function toggleProvider(prefs, providerId) {
   return { ...normalize(prefs), hidden: flip(prefs.hidden, providerId) };
 }
 
-export function toggleWindow(prefs, providerId, windowId) {
-  return { ...normalize(prefs), hiddenWindows: flip(prefs.hiddenWindows, `${providerId}:${windowId}`) };
+export function toggleWindow(prefs, providerId, windowId, defaultShown = true) {
+  const next = normalize(prefs);
+  const key = `${providerId}:${windowId}`;
+  if (defaultShown) return { ...next, hiddenWindows: flip(next.hiddenWindows, key) };
+  return { ...next, shownWindows: flip(next.shownWindows, key) };
+}
+
+export function toggleMachine(prefs, machineId) {
+  const next = normalize(prefs);
+  return { ...next, hiddenMachines: flip(next.hiddenMachines, machineId) };
 }
 
 export function toggleShowResetTime(prefs) {

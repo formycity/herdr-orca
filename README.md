@@ -37,7 +37,7 @@ By hand:
 4. Run `herdr-app check ~/.config/herdr-app/mods/<name>` for each mod, then
    `herdr-app do layout.switch '{"name":"orca"}'`. `ctrl-shift-l` switches back.
 
-Needs `git` and a logged-in `gh`. Usage limits read the `claude` and `codex` CLIs; Automations uses
+Needs `git` and a logged-in `gh`. Usage limits read the `claude`, `codex` and `agy` CLIs when installed; Automations uses
 the `herdr-automations` CLI from [ybbapp/herdr-automations](https://github.com/ybbapp/herdr-automations)
 (a fork of [DnzzL/herdr-automations](https://github.com/DnzzL/herdr-automations)); desktop
 notifications use `terminal-notifier` when installed. Built and tested on macOS with Herdr 0.1.13.
