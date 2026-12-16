@@ -11,7 +11,7 @@ const { pathToFileURL } = require("node:url");
   const { buildSnapshot, machineBarModels, machineCardModels, parseSnapshot } = await import(pathToFileURL(path.join(__dirname, "lib/sync.js")).href);
   const { compactBarWidth } = await import(pathToFileURL(path.join(__dirname, "lib/view.js")).href);
   const {
-    formatCost, isSpendCurrent, localDate, parseSpend, spendBarText, spendBarWidth, spendCard,
+    coerceSpend, formatCost, isSpendCurrent, localDate, parseSpend, spendBarText, spendBarWidth, spendCard,
   } = await import(pathToFileURL(path.join(__dirname, "lib/spend.js")).href);
 
   assert.ok(PROVIDERS.some((p) => p.id === "agy"), "agy provider is registered");
@@ -309,6 +309,20 @@ const { pathToFileURL } = require("node:url");
   const noOffset = { ...early, tzOffsetMin: null };
   assert.equal(isSpendCurrent(noOffset, epoch("2026-12-15T22:00:00Z"), 480), false);
   assert.equal(isSpendCurrent({ ...spend, tzOffsetMin: null }, epoch("2026-12-16T08:00:00Z"), 0), true);
+  // 18:00Z is still Dec 16 in UTC and already Dec 17 in SGT. A missing offset must
+  // use the viewer zone. Number(null) === 0 used to pretend this was UTC and return true.
+  const evening = epoch("2026-12-16T18:00:00Z");
+  assert.equal(localDate(evening, 0), "2026-12-16");
+  assert.equal(localDate(evening, SGT), "2026-12-17");
+  const bare = { date: "2026-12-16", observedAt: epoch("2026-12-16T12:00:00Z"), tzOffsetMin: null, costUsd: 1.5, calls: 2 };
+  assert.equal(coerceSpend(bare).tzOffsetMin, null);
+  assert.equal(coerceSpend({ ...bare, tzOffsetMin: "" }).tzOffsetMin, null);
+  assert.equal(coerceSpend({ ...bare, tzOffsetMin: false }).tzOffsetMin, null);
+  assert.equal(coerceSpend({ ...bare, tzOffsetMin: 0 }).tzOffsetMin, 0, "a real UTC offset is kept");
+  assert.equal(coerceSpend({ ...bare, costUsd: null }), null);
+  assert.equal(coerceSpend({ ...bare, calls: null }), null);
+  assert.equal(isSpendCurrent(bare, evening, SGT), false);
+  assert.equal(isSpendCurrent({ ...bare, tzOffsetMin: 0 }, evening, SGT), true);
   const ahead = { ...spend, observedAt: epoch("2026-12-16T06:20:00Z") };
   assert.equal(isSpendCurrent(ahead, epoch("2026-12-16T06:00:00Z")), false, "a reading from the future is not current");
 

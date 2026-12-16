@@ -36,6 +36,9 @@ export function localDate(epochSec, tzOffsetMin = new Date(epochSec * 1000).getT
 }
 
 function validOffset(value) {
+  // Number(null), Number("") and Number(false) are all 0. Treating those as UTC
+  // would skip the viewer-timezone fallback and keep a reading on the wrong day.
+  if (value == null || value === "" || typeof value === "boolean") return null;
   const n = Number(value);
   return Number.isFinite(n) && Math.abs(n) <= OFFSET_LIMIT ? n : null;
 }
@@ -161,6 +164,8 @@ function tokenBag(src) {
 export function coerceSpend(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   if (typeof raw.date !== "string" || !DATE.test(raw.date)) return null;
+  // Number(null) is 0, so a missing total must not become a real $0 reading.
+  if (raw.costUsd == null || raw.calls == null) return null;
   if (!Number.isFinite(Number(raw.costUsd)) || !Number.isFinite(Number(raw.calls))) return null;
   const observedAt = Number(raw.observedAt);
   return {

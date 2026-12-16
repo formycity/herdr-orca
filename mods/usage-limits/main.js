@@ -12,7 +12,7 @@ import { PROVIDERS } from "./providers/index.js";
 import { compactBarWidth, panelOnEnter } from "./lib/view.js";
 import { effectivePrefs, isMachineShown, isOnBar, isShown, toggleMachine, toggleOnBar, toggleProvider, toggleShowBars, toggleShowRemaining, toggleShowResetTime, toggleShowSpend, toggleWindow } from "./lib/prefs.js";
 import { parseSession, sessionOnBar, sessionView } from "./lib/session.js";
-import { isSpendCurrent, parseSpend, spendBarText, spendCard, visibleLocalSpend } from "./lib/spend.js";
+import { coerceSpend, formatCost, isSpendCurrent, parseSpend, spendCard, visibleLocalSpend } from "./lib/spend.js";
 import { nextState } from "./lib/state.js";
 import { SNAPSHOT_FILE, buildSnapshot, machineBarModels, machineCardModels, parseSnapshot } from "./lib/sync.js";
 
@@ -21,6 +21,7 @@ const KEY_STATE = "usage-limits.state";
 const KEY_PREFS = "usage-limits.prefs";
 const KEY_REFRESH = "usage-limits.refresh";
 const KEY_REMOTES = "usage-limits.remotes";
+const KEY_SPEND = "usage-limits.spend";
 const REMOTE_HOMES_SHARED = "my-pane.remote-homes";
 const FETCH_EVERY = 5 * 60;       // s, installed local providers
 const MISSING_EVERY = 60 * 60;    // s, not-installed local providers
@@ -89,7 +90,7 @@ export default class UsageLimits extends View {
     this.sessionBusy = false;
     this.lastFetch = {};   // providerId → epoch s of last local attempt
     this.busy = {};        // providerId → local fetch in flight
-    this.spend = null;     // today's local API spend, or null when magpie is missing / unread
+    this.spend = coerceSpend(shared(KEY_SPEND)); // last reading; null when missing or unusable
     this.spendInstalled = null;
     this.spendBusy = false;
     this.lastSpendFetch = 0;
@@ -269,10 +270,20 @@ export default class UsageLimits extends View {
         this.spendBusy = false;
       }
       const changed = JSON.stringify(prev ?? null) !== JSON.stringify(next ?? null);
-      this.spend = next;
+      this.rememberSpend(next);
       if (changed) this.publishLocal(cx);
       cx.notify();
     });
+  }
+
+  // Keep the last reading across reload. The first publish otherwise runs with an
+  // empty this.spend and strips spend from data/usage-limits.json. A later day is
+  // still hidden by isSpendCurrent; this only stops the empty first frame.
+  rememberSpend(next) {
+    this.spend = next ?? null;
+    if (checking()) return;
+    const prev = shared(KEY_SPEND) ?? null;
+    if (JSON.stringify(prev) !== JSON.stringify(this.spend)) setShared(KEY_SPEND, this.spend);
   }
 
   // Terminal → its agent's process → that process's session. Any step failing means
@@ -372,8 +383,11 @@ export default class UsageLimits extends View {
       .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .on_size_change((size, cx) => { this.width = size.width; cx.notify(); });
     // Only the limits themselves open the panel, not the empty rest of the block.
+    // "Used" / "Remaining" describes subscription windows. Hide it when every
+    // shown machine is spend-only; the empty gauge keeps the old label.
+    const showLimitLabel = bar.empty || bar.machines.some((m) => m.groups.length > 0);
     const content = h_flex().id("ul-content").gap(14).items_center().flex_none().on_hover((on, cx) => this.hover(on, cx))
-      .child(div().flex_none().text_color(t.dim).child(prefs.showRemaining ? "Remaining" : "Used"));
+      .when(showLimitLabel, (e) => e.child(div().flex_none().text_color(t.dim).child(prefs.showRemaining ? "Remaining" : "Used")));
     const showBars = prefs.showBars && compactBarWidth(bar, numbersWidth, true) <= this.width - 70;
     if (numbers.length) {
       content.child(h_flex().gap(10).items_center().flex_none()
@@ -405,9 +419,10 @@ export default class UsageLimits extends View {
 
   spendTag(spend, t, machineKey) {
     const plus = spend.unpricedCalls > 0 ? ` · ${spend.unpricedCalls} unpriced` : "";
-    return div().id(`ul-spend-${machineKey}`).flex_none().whitespace_nowrap().text_color(t.foreground)
+    return h_flex().id(`ul-spend-${machineKey}`).gap(4).flex_none().items_center()
       .tooltip(`Today's API spend${plus}`)
-      .child(spendBarText(spend));
+      .child(div().text_color(t.dim).child("API"))
+      .child(div().whitespace_nowrap().text_color(t.foreground).child(formatCost(spend.costUsd, spend.unpricedCalls > 0)));
   }
 
   // Icon, one bar for the first window, then every window as text joined by ·.
