@@ -1,9 +1,11 @@
 // What the person chose to see on the bar; the hover panel always shows everything.
 // Limits are opt-out lists, so anything new shows by itself. Session numbers are opt-in.
 // Prefs: { hidden: [providerId], hiddenWindows: ["<providerId>:<windowId>"], showResetTime: bool,
-//          showBars: bool, sessionOnBar: ["context"|"calls"|"compactions"] }
+//          showBars: bool, showSpend: bool, sessionOnBar: ["context"|"calls"|"compactions"] }
 // showResetTime: every window shows its time to reset, not only amber and red ones.
 // showBars: each limit has its bar when there's room; off, the bar shows numbers only.
+// showSpend: today's API spend on this computer's bar, panel and shared file. Default on.
+//            Off shares nothing: the field is left out of data/usage-limits.json.
 
 const normalize = (p) => ({
   hidden: [...(p?.hidden ?? [])],
@@ -13,6 +15,7 @@ const normalize = (p) => ({
   showResetTime: p?.showResetTime === true,
   showBars: p?.showBars !== false,
   showRemaining: p?.showRemaining === true,
+  showSpend: p?.showSpend !== false,
   sessionOnBar: [...(p?.sessionOnBar ?? [])],
 });
 
@@ -60,6 +63,11 @@ export function toggleShowBars(prefs) {
 
 export function toggleShowRemaining(prefs) {
   return { ...normalize(prefs), showRemaining: !prefs.showRemaining };
+}
+
+export function toggleShowSpend(prefs) {
+  const next = normalize(prefs);
+  return { ...next, showSpend: !next.showSpend };
 }
 
 export const isOnBar = (prefs, row) => prefs.sessionOnBar.includes(row);

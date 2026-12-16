@@ -1,6 +1,7 @@
 // What the bar and its hover card show, as plain data. Pure: no Herdr imports.
 import { timeLeft, level, pace, ago } from "./format.js";
 import { isShown } from "./prefs.js";
+import { spendBarWidth } from "./spend.js";
 import { PROVIDERS } from "../providers/index.js";
 
 const STALE_AFTER = 15 * 60; // s
@@ -125,6 +126,20 @@ function segmentWidth(s, density) {
   if (density >= 2) return text;
   const label = 8 + 6.5 * s.short.length;
   return density === 1 ? label + text : label + 30 + text;
+}
+
+// Rough width of the compact bar, including each machine's API-spend label, so a
+// tight bar drops the progress bars before it clips the numbers.
+export function compactBarWidth(bar, extra = 0, bars = true) {
+  const machines = bar?.machines ?? [];
+  const multi = machines.length > 1;
+  return machines.reduce((total, m, i) => {
+    const prefix = multi || m.remote ? 28 + 6.5 * m.label.length : 0;
+    const sep = i > 0 ? 18 : 0;
+    const groupsW = (m.groups ?? []).reduce((w, g) => w + 34 + (bars ? 50 : 0)
+      + (g.segments ?? []).reduce((a, s) => a + 6.8 * s.compact.length + 16, 0), 0);
+    return total + sep + prefix + groupsW + spendBarWidth(m.spend);
+  }, 80 + extra);
 }
 
 // 0 = label + bar + percent, 1 = no bars, 2 = no labels, 3 = no time on calm windows.

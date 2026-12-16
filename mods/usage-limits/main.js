@@ -1,16 +1,18 @@
 // Usage limits: every Claude Code / Codex / Antigravity limit window in the status bar, and one
-// panel on hover: the details, and behind ⚙ the checkboxes to choose what shows.
+// panel on hover: the details, and behind ⚙ the checkboxes to choose what shows. Today's API
+// spend (local magpie only) sits in the same per-machine section.
 //
-// Each machine runs its own local CLIs (helpers/*.sh) and publishes its visible subscriptions to
-// data/usage-limits.json. Other connected machines read that file read-only and show each
-// machine in its own separated section.
+// Each machine runs its own local CLIs (helpers/*.sh) and publishes its visible subscriptions,
+// and today's API spend when that switch is on, to data/usage-limits.json. Other connected
+// machines read that file read-only and show each machine in its own separated section.
 import { View, div, image, svg } from "gpui-kit";
 import { HoverCard, h_flex, v_flex } from "gpui-base";
 import { exec, focused, machines, theme, props, shared, setShared, appHome, readTextFile, writeTextFile, checking } from "herdr";
 import { PROVIDERS } from "./providers/index.js";
-import { panelOnEnter } from "./lib/view.js";
-import { effectivePrefs, isMachineShown, isOnBar, isShown, toggleMachine, toggleOnBar, toggleProvider, toggleShowBars, toggleShowRemaining, toggleShowResetTime, toggleWindow } from "./lib/prefs.js";
+import { compactBarWidth, panelOnEnter } from "./lib/view.js";
+import { effectivePrefs, isMachineShown, isOnBar, isShown, toggleMachine, toggleOnBar, toggleProvider, toggleShowBars, toggleShowRemaining, toggleShowResetTime, toggleShowSpend, toggleWindow } from "./lib/prefs.js";
 import { parseSession, sessionOnBar, sessionView } from "./lib/session.js";
+import { isSpendCurrent, parseSpend, spendBarText, spendCard, visibleLocalSpend } from "./lib/spend.js";
 import { nextState } from "./lib/state.js";
 import { SNAPSHOT_FILE, buildSnapshot, machineBarModels, machineCardModels, parseSnapshot } from "./lib/sync.js";
 
@@ -87,6 +89,10 @@ export default class UsageLimits extends View {
     this.sessionBusy = false;
     this.lastFetch = {};   // providerId → epoch s of last local attempt
     this.busy = {};        // providerId → local fetch in flight
+    this.spend = null;     // today's local API spend, or null when magpie is missing / unread
+    this.spendInstalled = null;
+    this.spendBusy = false;
+    this.lastSpendFetch = 0;
     this.publishing = false;
     this.publishDirty = false;
     this.remoteHomes = {};     // machine → remote HOME path
@@ -110,7 +116,9 @@ export default class UsageLimits extends View {
       try {
         while (this.publishDirty) {
           this.publishDirty = false;
-          const body = JSON.stringify(buildSnapshot(states(), this.prefs()), null, 2) + "\n";
+          const prefs = this.prefs();
+          const spend = visibleLocalSpend(this.spend, prefs, now());
+          const body = JSON.stringify(buildSnapshot(states(), prefs, undefined, spend, now()), null, 2) + "\n";
           await writeLocalSnapshot(body);
         }
       } finally {
@@ -207,6 +215,8 @@ export default class UsageLimits extends View {
       const every = st[p.id]?.installed === false ? MISSING_EVERY : FETCH_EVERY;
       if (force || now() - (this.lastFetch[p.id] ?? 0) >= every) this.fetch(p, cx);
     }
+    const spendEvery = this.spendInstalled === false ? MISSING_EVERY : FETCH_EVERY;
+    if (force || now() - (this.lastSpendFetch ?? 0) >= spendEvery) this.fetchSpend(cx);
     this.pollRemotes(cx, force);
     this.readSession(cx);
     cx.notify();
@@ -228,6 +238,39 @@ export default class UsageLimits extends View {
       this.busy[p.id] = false;
       setShared(KEY_STATE, { ...states(), [p.id]: next });
       this.publishLocal(cx);
+      cx.notify();
+    });
+  }
+
+  // Local magpie only. Never pass `on:` — a remote machine's spend arrives through its snapshot.
+  fetchSpend(cx) {
+    if (checking() || this.spendBusy) return;
+    this.spendBusy = true;
+    this.lastSpendFetch = now();
+    cx.spawn(async (cx) => {
+      const prev = this.spend;
+      let next = prev;
+      try {
+        const r = await exec("sh", [`${appHome()}/mods/${MOD}/helpers/magpie-spend.sh`]);
+        if (r.code === 127) {
+          this.spendInstalled = false;
+          next = null;
+        } else if (r.code === 0) {
+          this.spendInstalled = true;
+          const parsed = parseSpend(r.stdout, now());
+          // A broken CSV is not an empty day: keep the last reading if it is still today.
+          next = parsed ?? (isSpendCurrent(prev, now()) ? prev : null);
+        } else if (!isSpendCurrent(prev, now())) {
+          next = null;
+        }
+      } catch {
+        if (!isSpendCurrent(prev, now())) next = null;
+      } finally {
+        this.spendBusy = false;
+      }
+      const changed = JSON.stringify(prev ?? null) !== JSON.stringify(next ?? null);
+      this.spend = next;
+      if (changed) this.publishLocal(cx);
       cx.notify();
     });
   }
@@ -320,7 +363,7 @@ export default class UsageLimits extends View {
     const st = states();
     const active = this.activeRemotes();
     const prefs = this.prefs();
-    const bar = machineBarModels(st, active, prefs, now());
+    const bar = machineBarModels(st, active, prefs, now(), undefined, this.spend);
     const numbers = sessionOnBar(this.session?.data, prefs);
     const numbersWidth = numbers.reduce((w, n) => w + 7 * n.text.length + 14, numbers.length ? 14 : 0);
     const left = props()?.align === "left";
@@ -331,7 +374,7 @@ export default class UsageLimits extends View {
     // Only the limits themselves open the panel, not the empty rest of the block.
     const content = h_flex().id("ul-content").gap(14).items_center().flex_none().on_hover((on, cx) => this.hover(on, cx))
       .child(div().flex_none().text_color(t.dim).child(prefs.showRemaining ? "Remaining" : "Used"));
-    const showBars = prefs.showBars && this.compactWidth(bar, numbersWidth, true) <= this.width - 70;
+    const showBars = prefs.showBars && compactBarWidth(bar, numbersWidth, true) <= this.width - 70;
     if (numbers.length) {
       content.child(h_flex().gap(10).items_center().flex_none()
         .children(numbers.map((n) => div().whitespace_nowrap().text_color(textColor(n.level, n.text, t)).child(n.text))));
@@ -346,10 +389,11 @@ export default class UsageLimits extends View {
         const section = h_flex().id(`ul-m-${m.id ?? "local"}`).gap(12).items_center().flex_none();
         if (showMachineLabels) section.child(this.machineTag(m, t));
         m.groups.forEach((g) => section.child(this.compactGroup(g, showBars, t, m.id ?? "local")));
+        if (m.spend) section.child(this.spendTag(m.spend, t, m.id ?? "local"));
         content.child(section);
       });
     }
-    const panel = machineCardModels(st, active, now(), undefined, prefs.showRemaining);
+    const panel = machineCardModels(st, active, now(), undefined, prefs.showRemaining, this.spend, prefs);
     // With no CLI installed there are no limits to show, so settings are all there is.
     const body = this.panel === "settings" || panel.empty ? this.settings(!panel.empty, cx, t) : this.limits(panel, t);
     const cooling = this.cooling();
@@ -359,16 +403,11 @@ export default class UsageLimits extends View {
       .child(this.iconButton("ul-bar-refresh", "refresh", cooling ? "Refreshing…" : "Refresh now", !cooling, (cx) => this.refresh(cx), t));
   }
 
-  // Rough width of the compact bar, to drop the bars first when it doesn't fit.
-  compactWidth(bar, extra, bars) {
-    const multi = bar.machines.length > 1;
-    return bar.machines.reduce((total, m, i) => {
-      const prefix = multi || m.remote ? 28 + 6.5 * m.label.length : 0;
-      const sep = i > 0 ? 18 : 0;
-      const groupsW = m.groups.reduce((w, g) => w + 34 + (bars ? 50 : 0)
-        + g.segments.reduce((a, s) => a + 6.8 * s.compact.length + 16, 0), 0);
-      return total + sep + prefix + groupsW;
-    }, 80 + extra);
+  spendTag(spend, t, machineKey) {
+    const plus = spend.unpricedCalls > 0 ? ` · ${spend.unpricedCalls} unpriced` : "";
+    return div().id(`ul-spend-${machineKey}`).flex_none().whitespace_nowrap().text_color(t.foreground)
+      .tooltip(`Today's API spend${plus}`)
+      .child(spendBarText(spend));
   }
 
   // Icon, one bar for the first window, then every window as text joined by ·.
@@ -411,6 +450,22 @@ export default class UsageLimits extends View {
       .child(v_flex().gap(6).opacity(g.dim ? 0.55 : 1).children(g.rows.map((r) => this.cardRow(r, `${machineKey}-${g.providerId}`, t))));
   }
 
+  // At most four model lines, each truncated so a long name cannot widen the 360px card.
+  spendBlock(spend, machineKey, t) {
+    const card = spendCard(spend);
+    if (!card) return null;
+    return v_flex().id(`ul-spend-card-${machineKey}`).gap(4)
+      .child(h_flex().gap(6).items_center()
+        .child(div().flex_none().font_semibold().child(card.title))
+        .child(div().flex_1())
+        .child(div().flex_none().whitespace_nowrap().child(card.total)))
+      .child(div().text_size(11).text_color(t.dim).truncate().child(card.summary))
+      .children(card.rows.map((r, i) => h_flex().id(`ul-spend-row-${machineKey}-${i}`).gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(r.label))
+        .child(div().flex_none().whitespace_nowrap().text_size(11).text_color(t.dim).child(r.detail))
+        .child(div().w(72).flex_none().flex().justify_end().whitespace_nowrap().child(r.cost))));
+  }
+
   sessionBlock(v, t) {
     const stats = [v.context.detail, v.calls, v.compactions, v.last].filter(Boolean).join(" · ");
     return v_flex().gap(4)
@@ -447,6 +502,10 @@ export default class UsageLimits extends View {
           .when(m.remote, (e) => e.child(div().text_size(10).text_color(t.dim).child("read-only"))));
       }
       m.groups.forEach((g) => section.child(this.cardGroup(g, m.id ?? "local", t)));
+      if (m.spend) {
+        const block = this.spendBlock(m.spend, m.id ?? "local", t);
+        if (block) section.child(block);
+      }
       body.child(section);
     });
     const session = sessionView(this.session?.data, this.session?.title);
@@ -497,19 +556,27 @@ export default class UsageLimits extends View {
       .child(h_flex().gap(6).items_center().h(24)
         .when(canGoBack, (e) => e.child(this.iconButton("ul-back", "back", "Back to limits", true, (cx) => this.show("limits", cx), t)))
         .child(div().font_semibold().child("Settings")))
-      .child(div().text_size(11).text_color(t.dim).child("This computer's bar & shared subscriptions."))
+      .child(div().text_size(11).text_color(t.dim).child("This computer's bar & shared usage."))
       .child(v_flex().gap(1).children(rows))
       .when(connected.length > 0, (e) => e
         .child(div().h(1).bg(t.border).flex_none())
         .child(v_flex().gap(1)
           .child(div().font_semibold().pb(3).child("Remote machines (read-only)"))
           .children(connected.map((name) => {
-            const hasData = Boolean(allRemotes[name] && Object.keys(allRemotes[name].states ?? {}).length > 0);
+            const snap = allRemotes[name];
+            const hasData = Boolean(snap && (Object.keys(snap.states ?? {}).length > 0 || isSpendCurrent(snap.spend, now())));
             return this.check(`m-${name}`, isMachineShown(prefs, name),
               [svg("mods/workspace-chrome/server.svg").size(12).text_color(t.dim), div().text_color(t.foreground).child(name)],
               () => save(toggleMachine(this.prefs(), name)), t, 0, hasData ? null : "no shared data");
           }))))
       .child(div().h(1).bg(t.border).flex_none())
+      .child(this.check("opt-spend", prefs.showSpend !== false,
+        [div().text_color(t.foreground).child("Today's API spend")],
+        (cx) => {
+          const next = toggleShowSpend(this.prefs());
+          save(next, true);
+          if (next.showSpend) this.fetchSpend(cx);
+        }, t, 0, this.spendInstalled === false ? "not installed" : null))
       .child(this.check("opt-reset-time", prefs.showResetTime, [div().text_color(t.foreground).child("Always show time to reset")],
         () => save(toggleShowResetTime(this.prefs())), t))
       .child(this.check("opt-bars", prefs.showBars, [div().text_color(t.foreground).child("Show bars")],
@@ -543,6 +610,7 @@ export default class UsageLimits extends View {
     if (asked !== this.seenRefresh) {
       this.seenRefresh = asked;
       for (const p of PROVIDERS) this.fetch(p, cx);
+      this.fetchSpend(cx);
       this.pollRemotes(cx, true);
     }
     return this.renderBar(cx);
