@@ -1,11 +1,11 @@
-// node mods/my-tabs/check.cjs: the tab bar's sidebar button, and a rail turning into a hide.
+// node mods/my-tabs/check.cjs: sidebar button, rail-to-hide, and the workspace host capsule.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function element() {
-  const node = { items: [], handlers: {}, style: {} };
+function element(src) {
+  const node = { items: [], handlers: {}, style: {}, src: src ?? null };
   const proxy = new Proxy(node, { get(target, key) {
     if (key in target) return target[key];
     return (...args) => {
@@ -21,20 +21,49 @@ function element() {
   return proxy;
 }
 const find = (node, id) => !node || typeof node !== "object" ? null : node.key === id ? node : node.items.map(c => find(c, id)).find(Boolean) ?? null;
+function texts(node, out = []) {
+  if (!node || typeof node !== "object") return out;
+  for (const item of node.items ?? []) {
+    if (typeof item === "string") out.push(item);
+    else texts(item, out);
+  }
+  return out;
+}
+function icons(node, out = []) {
+  if (!node || typeof node !== "object") return out;
+  if (node.src) out.push(node);
+  for (const item of node.items ?? []) icons(item, out);
+  return out;
+}
+const childIds = (node) => (node?.items ?? []).map((item) => item?.key).filter(Boolean);
 
-const state = {}, calls = [], pending = [], notices = [];
+const state = {}, calls = [], pending = [], notices = [], execCalls = [], sharedWrites = [];
 let sidebar, paneList = [], termList = [], focusState = null, spaceList = [], runHook = null;
+let checkingFlag = false;
+let execImpl = () => ({ code: 1, stdout: "", stderr: "" });
+const themeColors = {
+  raised: "#raised", border: "#border", muted: "#muted", dim: "#dim", accent: "#accent",
+  selected: "#selected", chrome: "#chrome", hover: "#hover", foreground: "#fg",
+  working: "#working", blocked: "#blocked", done: "#done",
+};
 const env = {
   View: class {}, div: element, h_flex: element, svg: element, image: element,
-  theme: () => new Proxy({}, { get: () => "#000" }), settings: () => ({ zoom: 1 }), window: () => ({ platform: "macos" }),
+  theme: () => themeColors, settings: () => ({ zoom: 1 }), window: () => ({ platform: "macos" }),
   layout: () => ({ id: "root", children: [sidebar] }), shared: (k) => state[k],
+  setShared: (k, v) => { sharedWrites.push([k, v]); state[k] = v; },
+  checking: () => checkingFlag,
   run: (name, args) => {
     const copy = JSON.parse(JSON.stringify(args));
     calls.push([name, copy]);
     if (runHook) runHook(name, copy);
   },
   spaces: () => spaceList, panes: () => paneList, terminals: () => termList, focused: () => focusState,
-  openOverlay() {}, exec() {}, notify: (n) => notices.push(n),
+  openOverlay() {},
+  exec: (cmd, args) => {
+    execCalls.push([cmd, args == null ? args : JSON.parse(JSON.stringify(args))]);
+    return execImpl(cmd, args);
+  },
+  notify: (n) => notices.push(n),
   nextCommand: () => new Promise((r) => pending.push(r)),
   localStorage: { getItem: () => null, setItem() {} },
 };
@@ -43,24 +72,26 @@ const source = fs.readFileSync(path.join(__dirname, "main.js"), "utf8")
 const context = vm.createContext(env);
 vm.runInContext(source, context);
 const tabs = new context.Mod();
-const mockCx = { spawn(fn) { fn(mockCx); }, sleep: () => new Promise((r) => setImmediate(r)) };
+const mockCx = { spawn(fn) { fn(mockCx); }, sleep: () => new Promise((r) => setImmediate(r)), notify() {} };
 tabs.init({}, mockCx);
 const dispatch = async (cmd) => { pending.shift()(cmd); await new Promise((r) => setImmediate(r)); };
 
-// Shown at full width: the button hides it, and says so.
+// Shown at full width: workspace-chrome already draws the toggle, so this bar does not.
 sidebar = { id: "sidebar", size: { px: 268 } };
+assert.equal(find(tabs.render(), "sidebar-toggle"), null);
+assert.deepEqual(calls, []);
+
+// Hidden: the button is still there, to show it again, and it toggles the sidebar.
+calls.length = 0;
+sidebar = { id: "sidebar", hidden: true, size: { px: 268 } };
 let button = find(tabs.render(), "sidebar-toggle");
-assert.equal(button.style.tooltip, "Hide sidebar");
+assert.equal(button.style.tooltip, "Show sidebar");
+assert.deepEqual(calls, [], "hidden is left alone");
 button.handlers.on_click();
 assert.deepEqual(calls, [["layout.toggle", { id: "sidebar" }]]);
 
-// Hidden: the button is still there, to show it again.
-calls.length = 0;
-sidebar = { id: "sidebar", hidden: true, size: { px: 268 } };
-assert.equal(find(tabs.render(), "sidebar-toggle").style.tooltip, "Show sidebar");
-assert.deepEqual(calls, [], "hidden is left alone");
-
 // Herdr's brand button made a rail: hidden instead, back at the width it saved.
+calls.length = 0;
 state["sidebar.width"] = 300;
 sidebar = { id: "sidebar", size: { px: 76 } };
 tabs.render();
@@ -179,6 +210,168 @@ assert.equal(calls[0][1].px, 268);
     ["tab.rename", { id: "elo/t_new", name: "api logs" }],
   ]);
   runHook = null;
+
+  // Let the default init's hostname lookup finish before host tests swap exec.
+  for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+
+  const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+  const boot = () => {
+    const view = new context.Mod();
+    const cx = { spawn(fn) { fn(cx); }, notify() {}, sleep: () => new Promise((r) => setImmediate(r)) };
+    view.init({}, cx);
+    return view;
+  };
+  const labelOf = (node) => texts(node).join("");
+  const textNode = (node) => {
+    const walk = (n) => {
+      if (!n || typeof n !== "object") return null;
+      if (n.style?.max_w === 130) return n;
+      for (const item of n.items ?? []) {
+        const found = walk(item);
+        if (found) return found;
+      }
+      return null;
+    };
+    return walk(node);
+  };
+
+  // No active space: no host capsule, even if a machine name exists on an inactive space.
+  spaceList = [];
+  sidebar = { id: "sidebar", size: { px: 268 } };
+  assert.equal(find(tabs.render(), "workspace-host"), null);
+  spaceList = [{ id: "s-off", active: false, machine: "elo", tabs: [] }];
+  assert.equal(find(tabs.render(), "workspace-host"), null);
+
+  // Remote active space: server icon, machine name, accent capsule. No remote command.
+  execCalls.length = 0;
+  spaceList = [{ id: "s-remote", active: true, machine: "elo", tabs: [{ id: "t1", name: "1", active: true }] }];
+  sidebar = { id: "sidebar", size: { px: 268 } };
+  let tree = tabs.render();
+  let host = find(tree, "workspace-host");
+  assert.ok(host, "remote space renders workspace-host");
+  assert.equal(labelOf(host), "elo");
+  assert.equal(host.style.tooltip, "Remote: elo");
+  assert.equal(icons(host)[0].src, "mods/workspace-chrome/server.svg");
+  assert.equal(icons(host)[0].style.size, 12);
+  assert.equal(icons(host)[0].style.text_color, "#accent");
+  assert.equal(host.style.bg, "#accent33");
+  assert.equal(host.style.border_color, "#accent");
+  assert.equal(host.style.text_color, "#accent");
+  assert.equal(host.style.h, 24);
+  assert.equal(host.style.rounded, 6);
+  assert.equal(host.style.text_size, 11.5);
+  assert.equal(host.style.mr, 4);
+  assert.ok("font_medium" in host.style);
+  assert.equal(textNode(host).style.max_w, 130);
+  assert.ok("truncate" in textNode(host).style);
+  assert.equal(execCalls.some((call) => call[1]?.on), false, "remote badge runs no remote command");
+  let ids = childIds(tree);
+  assert.equal(ids.indexOf("sidebar-toggle"), -1);
+  assert.ok(ids.indexOf("workspace-host") >= 0 && ids.indexOf("workspace-host") < ids.indexOf("tab-scroll"));
+  assert.equal(ids[0], "workspace-host");
+
+  // Hidden sidebar: toggle, then the host capsule, then the tabs.
+  sidebar = { id: "sidebar", hidden: true, size: { px: 268 } };
+  tree = tabs.render();
+  ids = childIds(tree);
+  assert.ok(ids.indexOf("sidebar-toggle") < ids.indexOf("workspace-host"));
+  assert.ok(ids.indexOf("workspace-host") < ids.indexOf("tab-scroll"));
+  assert.equal(find(tree, "sidebar-toggle").style.tooltip, "Show sidebar");
+
+  // Local space prefers the cache on the first paint, before hostname returns.
+  checkingFlag = false;
+  state["my-tabs.local-host"] = "cached-box";
+  let held;
+  execImpl = () => new Promise((resolve) => { held = resolve; });
+  execCalls.length = 0;
+  sharedWrites.length = 0;
+  spaceList = [{ id: "s-local", active: true, machine: null, tabs: [] }];
+  sidebar = { id: "sidebar", size: { px: 268 } };
+  let view = boot();
+  host = find(view.render(), "workspace-host");
+  assert.equal(labelOf(host), "cached-box");
+  assert.equal(host.style.tooltip, "Local: cached-box");
+  assert.equal(icons(host)[0].src, "mods/workspace-chrome/monitor.svg");
+  assert.equal(icons(host)[0].style.text_color, "#dim");
+  assert.equal(host.style.bg, "#raised");
+  assert.equal(host.style.border_color, "#border");
+  assert.equal(host.style.text_color, "#muted");
+  assert.equal(execCalls[0][0], "hostname");
+  assert.deepEqual(execCalls[0][1], ["-s"]);
+  assert.equal(sharedWrites.length, 0, "unchanged cache is not written before hostname returns");
+  held({ code: 0, stdout: "cached-box\n" });
+  await flush();
+  assert.equal(sharedWrites.filter(([key]) => key === "my-tabs.local-host").length, 0, "same hostname is not rewritten");
+  assert.equal(labelOf(find(view.render(), "workspace-host")), "cached-box");
+
+  // hostname -s wins, trimmed, and is cached only when it changes.
+  delete state["my-tabs.local-host"];
+  execCalls.length = 0;
+  sharedWrites.length = 0;
+  execImpl = () => ({ code: 0, stdout: "  box \n" });
+  view = boot();
+  await flush();
+  host = find(view.render(), "workspace-host");
+  assert.equal(labelOf(host), "box");
+  assert.equal(host.style.tooltip, "Local: box");
+  assert.equal(icons(host)[0].src, "mods/workspace-chrome/monitor.svg");
+  assert.equal(state["my-tabs.local-host"], "box");
+  assert.deepEqual(execCalls, [["hostname", ["-s"]]]);
+  assert.deepEqual(sharedWrites.filter(([key]) => key === "my-tabs.local-host"), [["my-tabs.local-host", "box"]]);
+
+  // hostname -s missing or empty: strip the domain from `hostname`, then "Local".
+  execCalls.length = 0;
+  sharedWrites.length = 0;
+  delete state["my-tabs.local-host"];
+  execImpl = (_cmd, args) => args?.[0] === "-s"
+    ? { code: 1, stdout: "ignored\n", stderr: "no" }
+    : { code: 0, stdout: "long.example.com\n" };
+  view = boot();
+  await flush();
+  assert.equal(labelOf(find(view.render(), "workspace-host")), "long");
+  assert.equal(state["my-tabs.local-host"], "long");
+  assert.deepEqual(execCalls, [["hostname", ["-s"]], ["hostname", []]]);
+
+  execCalls.length = 0;
+  sharedWrites.length = 0;
+  delete state["my-tabs.local-host"];
+  execImpl = () => ({ code: 0, stdout: "   \n" });
+  view = boot();
+  await flush();
+  assert.equal(labelOf(find(view.render(), "workspace-host")), "Local");
+  assert.equal(state["my-tabs.local-host"], "Local");
+  assert.deepEqual(execCalls, [["hostname", ["-s"]], ["hostname", []]]);
+
+  execCalls.length = 0;
+  sharedWrites.length = 0;
+  delete state["my-tabs.local-host"];
+  execImpl = () => { throw new Error("hostname missing"); };
+  view = boot();
+  await flush();
+  assert.equal(labelOf(find(view.render(), "workspace-host")), "Local");
+  assert.equal(find(view.render(), "workspace-host").style.tooltip, "Local: Local");
+  assert.equal(state["my-tabs.local-host"], "Local");
+
+  // checking() must not exec or setShared, but a cached name still paints.
+  checkingFlag = true;
+  execCalls.length = 0;
+  sharedWrites.length = 0;
+  state["my-tabs.local-host"] = "from-cache";
+  execImpl = () => { throw new Error("exec during check"); };
+  const setSharedBoom = env.setShared;
+  env.setShared = () => { throw new Error("setShared during check"); };
+  view = boot();
+  host = find(view.render(), "workspace-host");
+  assert.equal(labelOf(host), "from-cache");
+  assert.equal(icons(host)[0].src, "mods/workspace-chrome/monitor.svg");
+  assert.equal(execCalls.length, 0);
+  assert.equal(sharedWrites.length, 0);
+  delete state["my-tabs.local-host"];
+  view = boot();
+  assert.equal(find(view.render(), "workspace-host"), null);
+  assert.equal(execCalls.length, 0);
+  env.setShared = setSharedBoom;
+  checkingFlag = false;
 
   console.log("my-tabs: ok");
 })();

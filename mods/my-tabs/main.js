@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, terminals, run, openOverlay, theme, window, shared, layout, settings, exec, focused, nextCommand, notify } from "herdr";
+import { spaces, panes, terminals, run, openOverlay, theme, window, shared, setShared, layout, settings, exec, checking, focused, nextCommand, notify } from "herdr";
 
 function newSpaceArgs() {
   const f = focused();
@@ -145,14 +145,75 @@ function railToHidden(sidebar) {
   run("layout.hide", { id: "sidebar" });
 }
 
+const LOCAL_HOST_KEY = "my-tabs.local-host";
+
+function cachedLocalHost() {
+  const value = shared(LOCAL_HOST_KEY);
+  return typeof value === "string" ? value.trim() : "";
+}
+
+async function execHost(args) {
+  let res;
+  try {
+    res = await exec("hostname", args);
+  } catch {
+    return "";
+  }
+  if (!res || res.code !== 0) return "";
+  return String(res.stdout ?? "").trim();
+}
+
+// Short name of this computer. `hostname -s` first; otherwise the first label of `hostname`.
+async function resolveLocalHost() {
+  const short = await execHost(["-s"]);
+  if (short) return short;
+  const head = (await execHost([])).split(".")[0].trim();
+  return head || "Local";
+}
+
+function rememberLocalHost(name) {
+  if (checking()) return;
+  if (shared(LOCAL_HOST_KEY) !== name) setShared(LOCAL_HOST_KEY, name);
+}
+
+// Capsule naming the machine the open workspace lives on. Remote uses the space's machine
+// (no remote command). Local uses the cached short hostname, filled in by init().
+function hostBadge(t, space, localHost) {
+  if (!space) return null;
+  const remote = Boolean(space.machine);
+  const name = remote ? String(space.machine) : localHost;
+  if (!name) return null;
+  const icon = remote ? "mods/workspace-chrome/server.svg" : "mods/workspace-chrome/monitor.svg";
+  const fg = remote ? t.accent : t.muted;
+  return h_flex().id("workspace-host").h(24).px(8).mr(4).gap(5).flex_none().items_center().rounded(6)
+    .border(1).border_color(remote ? t.accent : t.border)
+    .bg(remote ? t.accent + "33" : t.raised)
+    .text_color(fg).text_size(11.5).font_medium()
+    .tooltip(remote ? `Remote: ${name}` : `Local: ${name}`)
+    .child(svg(icon).size(12).flex_none().text_color(remote ? t.accent : t.dim))
+    .child(div().max_w(130).truncate().child(name));
+}
+
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
     this.detaching = new Set();
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    // Cache first, so a hot reload doesn't flash empty before hostname returns.
+    // herdr-app check runs init for real; exec and setShared warn there, so skip both.
+    this.localHost = cachedLocalHost();
+    if (!checking()) {
+      cx.spawn(async (cx) => {
+        const name = await resolveLocalHost();
+        this.localHost = name;
+        rememberLocalHost(name);
+        cx.notify();
+      });
+    }
     // "close-tab[:id]" / "close-pane[:id]" from cmd-w, cmd-shift-w (layout:orca-* keys) and my-menu's tab Close.
     // Only the keys send no id, so only they ask first; menu and button clicks close at once.
-    cx.spawn(async (cx) => {
+    // The loop never settles; herdr-app check reloads and would warn about the stranded task.
+    if (!checking()) cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
         if (c === "new-space") run("space.new", newSpaceArgs());
@@ -239,11 +300,15 @@ export default class Tabs extends View {
           else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
         }).child(svg(icon).size(14)).child(label);
     };
+    // workspace-chrome already draws sidebar-toggle while the sidebar is open.
+    // This copy only appears once the sidebar is hidden, so the two never sit side by side.
+    const mark = hostBadge(t, space, this.localHost);
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
-      .when(Boolean(sidebar), el => el.child(button("sidebar-toggle", svg("mods/workspace-chrome/sidebar.svg").size(15), () => run("layout.toggle", { id: "sidebar" }))
-        .tooltip(sidebar.hidden ? "Show sidebar" : "Hide sidebar")))
+      .when(Boolean(sidebar?.hidden), el => el.child(button("sidebar-toggle", svg("mods/workspace-chrome/sidebar.svg").size(15), () => run("layout.toggle", { id: "sidebar" }))
+        .tooltip("Show sidebar")))
+      .when(Boolean(mark), el => el.child(mark))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
