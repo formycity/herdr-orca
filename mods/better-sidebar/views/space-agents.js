@@ -4,7 +4,8 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, focused, spaces, run, shared, setShared } from "herdr";
 import { TEXT, Icon } from "./ui.js";
-import { RANK, kidStatus, duration, icon, statusMark, agentTreeForRender } from "./agents.js";
+import { kidStatus, duration, icon, statusMark, agentTreeForRender } from "./agents.js";
+import { derivedStatus, mostUrgent, idleSinceMs, DEFAULT_SLEEP_AFTER_MS } from "./agent-sleep.js";
 import { agentTrees } from "./agent-tree.js";
 import { agentTitleContext, agentTooltip, resolveAgentTitle } from "./agent-title.js";
 
@@ -12,7 +13,7 @@ import { agentTitleContext, agentTooltip, resolveAgentTitle } from "./agent-titl
 export const INLINE_KEY = "better-sidebar.inline-agents";
 export const inlineAgents = () => shared(INLINE_KEY) ?? true;
 
-const urgent = (statuses) => statuses.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
+// Sleep is rank 0, so a comparison that treats 0 as "nothing" would hide an all-sleep summary.
 
 // Everything one render needs: top-level agents per space and every live terminal.
 export function readAgents(view) {
@@ -34,15 +35,15 @@ export function readAgents(view) {
 }
 
 // Counts for a set of spaces: agents, sub-agents, how many need you, the most urgent state.
-export function tally(view, spaceIds) {
+export function tally(view, spaceIds, statusOf) {
   let count = 0, subs = 0, blocked = 0, working = 0;
   const statuses = [];
   // Called from a folder header before the first refresh, or with an older view shape: count nothing.
-  if (!view?.bySpace) return { count, subs, blocked, working, top: urgent(statuses) };
+  if (!view?.bySpace) return { count, subs, blocked, working, top: mostUrgent(statuses) };
   for (const id of spaceIds)
     for (const a of view.bySpace.get(id) ?? []) {
       count++;
-      statuses.push(a.status);
+      statuses.push(statusOf ? statusOf(a) : a.status);
       if (a.status === "blocked") blocked++;
       if (a.status === "working") working++;
       for (const s of view.tree(a.address)) {
@@ -53,7 +54,7 @@ export function tally(view, spaceIds) {
         if (st === "working") working++;
       }
     }
-  return { count, subs, blocked, working, top: urgent(statuses) };
+  return { count, subs, blocked, working, top: mostUrgent(statuses) };
 }
 
 export class SpaceAgents {
@@ -61,6 +62,11 @@ export class SpaceAgents {
     this.folded = new Set(this.load("agents.folded", []));
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = this.load("agents.changed", {});
+    this.sleepAfterMs = DEFAULT_SLEEP_AFTER_MS;
+  }
+
+  setSleepAfter(ms) {
+    this.sleepAfterMs = ms > 0 ? ms : DEFAULT_SLEEP_AFTER_MS;
   }
 
   load(key, fallback) {
@@ -87,6 +93,7 @@ export class SpaceAgents {
     const now = (this.now = Date.now());
     // A space whose layout is still arriving can have no tabs yet: read it as empty.
     const tabs = new Map(spaceList.flatMap((sp) => sp.tabs ?? []).map((tab) => [tab.id, tab]));
+    this.tabChangedAt = new Map([...tabs].map(([id, tab]) => [id, tab.changed_at]));
     let dirty = false;
     for (const a of this.view.listed) {
       const s = a.status === "done" ? "idle" : a.status;
@@ -127,7 +134,7 @@ export class SpaceAgents {
 
   // A folded space's line: "2 agents · 3 sub" and the most urgent state.
   summary(spaceIds, t) {
-    const { count, subs, top } = tally(this.view, spaceIds);
+    const { count, subs, top } = tally(this.view, spaceIds, (a) => this.shownStatus(a, this.view.tree(a.address)));
     if (!count) return null;
     const text = `${count} agent${count === 1 ? "" : "s"}${subs ? ` · ${subs} sub` : ""}`;
     return h_flex().flex_none().gap(5).items_center().text_size(TEXT.caption).text_color(t.muted)
@@ -160,8 +167,9 @@ export class SpaceAgents {
 
   agentRow(a, subs, t, indent) {
     const pic = icon(a.program, 14, t.foreground);
-    const when = this.changed[a.address]?.at;
-    const idle = a.status === "idle" && !a.focused;
+    const when = idleSinceMs(a.since, this.changed[a.address]?.at, this.tabChangedAt?.get(a.tab));
+    const shown = this.shownStatus(a, subs);
+    const color = a.focused ? t.foreground : shown === "sleep" ? t.dim : shown === "idle" ? t.muted : t.foreground;
     const ctx = this.titleContext(a);
     const name = resolveAgentTitle(a, ctx) ?? (a.program?.name || (ctx.tabName ?? a.tab_name) || "");
     return h_flex()
@@ -178,23 +186,35 @@ export class SpaceAgents {
       .hover((s) => s.bg(t.hover))
       .tooltip(agentTooltip(a, ctx))
       .on_click(() => run("pane.focus", { pane: a.pane }))
-      .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(idle ? t.muted : t.foreground).child(name))
+      .when(Boolean(pic), (el) => el.child(shown === "sleep" ? div().flex_none().opacity(0.62).child(pic) : pic))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(color).child(name))
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
       .when(Boolean(when), (el) => el.child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(this.now - when))))
-      .child(statusMark(t, this.shownStatus(a, subs)));
+      .child(statusMark(t, shown));
   }
 
   // An agent's own status, or "blocked" when one of its folded sub-agents needs you.
   shownStatus(a, subs) {
-    const hidden = this.folded.has(a.address) && subs.some((s) => kidStatus(s.t, this.view.status) === "blocked");
-    return hidden ? "blocked" : a.status;
+    if (!this.view) return a.status;
+    const kids = subs.map((s) => kidStatus(s.t, this.view.status));
+    // A folded child that needs you still shows on the parent; that outranks sleep.
+    if (this.folded.has(a.address) && kids.includes("blocked")) return "blocked";
+    return derivedStatus({
+      status: a.status,
+      focused: a.focused,
+      childStatuses: kids,
+      since: a.since,
+      changedAt: this.changed?.[a.address]?.at,
+      tabChangedAt: this.tabChangedAt?.get(a.tab),
+      now: this.now ?? Date.now(),
+      sleepAfterMs: this.sleepAfterMs ?? DEFAULT_SLEEP_AFTER_MS,
+    });
   }
 
   // The sub-agents' chevron; folded, their count in the most urgent one's color.
   foldButton(a, subs, t) {
     const open = !this.folded.has(a.address);
-    const top = urgent(subs.map((s) => kidStatus(s.t, this.view.status)));
+    const top = mostUrgent(subs.map((s) => kidStatus(s.t, this.view.status)));
     return h_flex()
       .id(`sa-fold-${a.address}`)
       .h(18)

@@ -23,11 +23,13 @@ import {
   exec,
   focused,
   appHome,
+  checking,
 } from "herdr";
 import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js";
 import { spaceFolder, checkoutKey, indexCheckouts, readCheckout } from "../git/checkouts.js";
 import { findRepoIcon, pickedIcon } from "../git/project-icons.js";
-import { loadSettings, duration } from "../settings.js";
+import { duration } from "../settings.js";
+import { DEFAULT_SETTINGS, loadSidebarSettings, sleepAfterFrom } from "./sidebar-settings.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge } from "./ui.js";
 import { HOVER_KEY, LIVE_KEY } from "./card.js";
@@ -113,8 +115,7 @@ const newFolderButtonOf = (props) => {
 // Watches and terminal events handle most changes. Poll visible repositories
 // occasionally to catch edits and commits made outside Herdr.
 const GIT_FALLBACK_MS = 15000;
-// Preferences a person may change in the installed mod.json under `settings`.
-const DEFAULT_SETTINGS = { git: { retry_after: "15s" }, pull_request_status: true };
+// Preferences live in views/sidebar-settings.js, shared with the Agents view.
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -210,26 +211,29 @@ export class Spaces {
     }
     // "better-sidebar.new-group" in keys.json asks for a new folder's name;
     // "better-sidebar.new-space-here" starts in the focused space's folder.
-    cx.spawn(async () => {
-      for (;;) {
-        const command = await nextCommand();
-        if (command === "new-group") openNameDialog(null, this.focusedMachine());
-        else if (command === "new-space-here") this.newSpaceHere();
-      }
-    });
-    // project-settings removing a project asks the list here to drop it from its file too.
-    cx.spawn(async (cx) => {
-      let seen = null;
-      for (;;) {
-        await new Promise((resolve) => cx.timer.after(500, resolve));
-        const req = shared("better-sidebar.forget-project");
-        if (!req || req.nonce === seen) continue;
-        seen = req.nonce;
-        // The folder's machine owns the entry; fall back to the unit's machine.
-        fileUnder(req.key, null, "home" in req ? req.home : unitMachineOf(req.key));
-        cx.notify();
-      }
-    });
+    // `herdr-app check` renders once: skip loops, polls and `hc` so the check stays quiet.
+    if (!checking()) {
+      cx.spawn(async () => {
+        for (;;) {
+          const command = await nextCommand();
+          if (command === "new-group") openNameDialog(null, this.focusedMachine());
+          else if (command === "new-space-here") this.newSpaceHere();
+        }
+      });
+      // project-settings removing a project asks the list here to drop it from its file too.
+      cx.spawn(async (cx) => {
+        let seen = null;
+        for (;;) {
+          await new Promise((resolve) => cx.timer.after(500, resolve));
+          const req = shared("better-sidebar.forget-project");
+          if (!req || req.nonce === seen) continue;
+          seen = req.nonce;
+          // The folder's machine owns the entry; fall back to the unit's machine.
+          fileUnder(req.key, null, "home" in req ? req.home : unitMachineOf(req.key));
+          cx.notify();
+        }
+      });
+    }
     this.revealed = spaces().find((w) => w.active)?.id ?? null;
     this.refreshMachines(cx);
     // Folder lists are files on each machine: read each once, and watch each machine's
@@ -239,18 +243,21 @@ export class Spaces {
     readMachines(this.allMachines(), cx);
     this.watchFolders(cx);
     this.wasVisible = window()?.visible ?? null;
-    cx.timer.every(15000, (cx) => this.refreshMachines(cx));
-    // `git status` walks the whole tree, on another machine a process there:
-    // only when its answer could have changed (see `due`).
-    cx.timer.every(250, (cx) => this.checkNew(cx));
+    if (!checking()) {
+      cx.timer.every(15000, (cx) => this.refreshMachines(cx));
+      // `git status` walks the whole tree, on another machine a process there:
+      // only when its answer could have changed (see `due`).
+      cx.timer.every(250, (cx) => this.checkNew(cx));
+    }
   }
 
   // Read the installed mod.json once; Herdr restarts the mod when it changes.
   applySettings(cx) {
+    if (checking()) return;
     cx.spawn(async (cx) => {
-      const { settings, problems } = await loadSettings("better-sidebar", DEFAULT_SETTINGS);
+      const { settings } = await loadSidebarSettings();
       this.settings = settings;
-      for (const problem of problems) console.warn(`better-sidebar mod.json settings: ${problem}`);
+      this.agents?.setSleepAfter(sleepAfterFrom(settings));
       cx.notify();
     });
   }
@@ -259,6 +266,7 @@ export class Spaces {
   // when someone edits them, so ask those machines again at a slow pace, and only while
   // the window is visible: a hidden window has nothing to redraw.
   watchFolders(cx) {
+    if (checking()) return;
     this.watched = new Set(this.allMachines());
     cx.spawn(async (cx) => {
       for (;;) {
@@ -469,7 +477,7 @@ export class Spaces {
 
   // One at a time: a hung `hc` or remote exec must not pile up a task every 15s.
   refreshMachines(cx) {
-    if (this.refreshingMachines) return;
+    if (checking() || this.refreshingMachines) return;
     this.refreshingMachines = true;
     cx.spawn(async (cx) => {
       try {

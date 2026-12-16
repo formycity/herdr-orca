@@ -1,13 +1,14 @@
 // The button that hides and shows the right panel, in its own small block beside
 // the tab bar, and the key command that does the same.
 import { h_flex } from "gpui-base";
-import { theme, run, props, layout, nextCommand } from "herdr";
+import { theme, run, props, layout, nextCommand, checking } from "herdr";
 import { findNode } from "./find-node.js";
 import { IconButton } from "./ui.js";
 import { stepSpace, stepAgent } from "./space-nav.js";
 
 export class PanelToggle {
   init(_props, cx) {
+    if (checking()) return;
     cx.spawn(async () => {
       // This copy beside the tab bar stays shown, so it takes the space keys even with the sidebar hidden.
       for (;;) {

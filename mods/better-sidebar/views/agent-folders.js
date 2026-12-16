@@ -8,7 +8,7 @@ export const GROUP_KEY = "agents.group-folders";
 
 export const foldKey = (sectionId, path) => `${sectionId}|${path}`;
 
-// Needs you starts open; the other sections start folded.
+// Needs you (sec-4) starts open. Done, Working, Idle and Sleep (sec-0) start folded.
 export const defaultFolded = (sectionId) => sectionId !== "sec-4";
 
 export function isFolded(folds, sectionId, path) {

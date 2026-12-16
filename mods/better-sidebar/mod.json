@@ -6,6 +6,9 @@
     "git": {
       "retry_after": "15s"
     },
-    "pull_request_status": true
+    "pull_request_status": true,
+    "agents": {
+      "sleep_after": "24h"
+    }
   }
 }

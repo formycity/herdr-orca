@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Better Sidebar mod.json",
+  "description": "What Herdr reads from Better Sidebar's mod.json, and the settings it takes.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "This file's schema, for editors."
+    },
+    "version": {
+      "type": "string",
+      "description": "The mod's version."
+    },
+    "title": {
+      "type": "string",
+      "description": "The mod's name, as Herdr shows it."
+    },
+    "place": {
+      "enum": ["left", "right", "top", "bottom", "none"],
+      "description": "Where Herdr first docks the mod."
+    },
+    "settings": {
+      "type": "object",
+      "title": "Better Sidebar",
+      "description": "Your sidebar. A setting left out uses its default.",
+      "additionalProperties": false,
+      "properties": {
+        "git": {
+          "type": "object",
+          "title": "Git",
+          "additionalProperties": false,
+          "properties": {
+            "retry_after": {
+              "title": "Git retry",
+              "description": "How long to wait before reading a repository again after a transient Git failure. Examples: 15s, 30s, 1m.",
+              "type": "string",
+              "format": "duration",
+              "pattern": "^\\s*\\d+(\\.\\d+)?\\s*(ms|s|m|h)\\s*$",
+              "default": "15s"
+            }
+          }
+        },
+        "pull_request_status": {
+          "title": "Pull request status",
+          "description": "Show pull request and issue badges beside a repository's branch.",
+          "type": "boolean",
+          "default": true
+        },
+        "agents": {
+          "type": "object",
+          "title": "Agents",
+          "additionalProperties": false,
+          "properties": {
+            "sleep_after": {
+              "title": "Sleep after",
+              "description": "How long an idle agent stays in Idle before it is treated as asleep. Shorter than this, it stays in Idle. Examples: 12h, 24h, 48h.",
+              "type": "string",
+              "format": "duration",
+              "pattern": "^\\s*\\d+(\\.\\d+)?\\s*(ms|s|m|h)\\s*$",
+              "default": "24h"
+            }
+          }
+        }
+      }
+    }
+  }
+}

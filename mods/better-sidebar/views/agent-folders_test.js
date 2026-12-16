@@ -63,7 +63,7 @@ Deno.test("groups sit at their newest member's place; members keep their order",
 });
 
 Deno.test("plan A defaults and saved folds override them", () => {
-  equal(["sec-4", "sec-3", "sec-2", "sec-1"].map(defaultFolded), [false, true, true, true]);
+  equal(["sec-4", "sec-3", "sec-2", "sec-1", "sec-0"].map(defaultFolded), [false, true, true, true, true]);
   equal(isFolded({}, "sec-4", "work"), false);
   equal(isFolded({}, "sec-1", "work"), true);
   const folds = { [foldKey("sec-4", "work")]: true, [foldKey("sec-1", "work")]: false };

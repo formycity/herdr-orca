@@ -17,6 +17,7 @@ import {
   window,
   layout,
   settings,
+  checking,
 } from "herdr";
 import { findNode, hasSpacesView } from "./find-node.js";
 import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
@@ -35,6 +36,23 @@ import {
   writeFolds,
   stripFolder,
 } from "./agent-folders.js";
+import {
+  RANK,
+  SECTION,
+  SLEEP_SECTION,
+  DEFAULT_SLEEP_AFTER_MS,
+  derivedStatus,
+  agentSectionRank,
+  groupRank,
+  idleSinceMs,
+  positiveMs,
+  readSectionFolds,
+  writeSectionFolds,
+  initialSectionFolds,
+} from "./agent-sleep.js";
+import { loadSidebarSettings, sleepAfterFrom } from "./sidebar-settings.js";
+
+export { RANK };
 
 export const agentTreeForRender = renderBatch(() => {
   const all = terminals();
@@ -57,7 +75,6 @@ function toggleSidebar() {
   });
 }
 
-export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
 // blocked. It's never done: it reports to its parent, and the parent's done is the news.
 export const kidStatus = (k, listed) => {
@@ -71,8 +88,7 @@ const SORTS = [
   { id: "prefix", label: "Grouped by prefix", icon: "tag" },
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
-const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
-const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
+const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working", 0: "sleep" };
 // Priority sections gather a folder's agents unless the sort menu turned it off.
 const groupsFolders = () => shared(GROUP_KEY) !== false;
 
@@ -192,6 +208,8 @@ export function statusMark(t, status, compact = false) {
       .flex()
       .items_center()
       .child("Needs you");
+  // Sleep: a dim moon, in the same slot as the idle ring (7px + 3px margins).
+  if (a.status === "sleep") return Icon("moon", 11).text_color(t.dim).mx(1);
   // Idle: a ring; done: a dot.
   if (a.status === "idle")
     return div()
@@ -213,24 +231,45 @@ export class Agents {
   init(_props, cx) {
     this.sortOpen = false;
     this.sortFocus = cx.focus_handle();
-    this.folded = new Set();
+    // Sleep starts folded. Opening it is remembered; other sections still reset each session.
+    this.sectionFolds = readSectionFolds(localStorage);
+    this.folded = initialSectionFolds(this.sectionFolds);
     this.offset = 0;
     this.viewport = 0;
+    this.sleepAfterMs = DEFAULT_SLEEP_AFTER_MS;
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
     this.pins = JSON.parse(localStorage.getItem("pins") ?? "[]");
     this.folderFolds = readFolds(localStorage);
-    cx.timer.every(30000, (cx) => cx.notify());
+    if (!checking()) {
+      this.loadSleepAfter(cx);
+      // Also the moment an Idle row crosses the sleep threshold.
+      cx.timer.every(30000, (cx) => cx.notify());
+    }
+  }
+
+  loadSleepAfter(cx) {
+    cx.spawn(async (cx) => {
+      const { settings } = await loadSidebarSettings();
+      const next = sleepAfterFrom(settings);
+      if (next === this.sleepAfterMs) return;
+      this.sleepAfterMs = next;
+      cx.notify();
+    });
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
   // finished agent turns done into idle, and looking isn't the agent doing anything.
-  track(list, now) {
+  track(list, now, tabChangedAt) {
     let dirty = false;
     for (const a of list) {
       const s = a.status === "done" ? "idle" : a.status;
-      if (this.changed[a.address]?.s === s) continue;
-      this.changed[a.address] = { s, at: now };
+      const seen = this.changed[a.address];
+      if (seen?.s === s) continue;
+      // First sight: the tab knows when it last changed, better than "now" on an old core
+      // that omits `since`. A later change is this moment.
+      const at = seen ? now : (positiveMs(tabChangedAt?.get(a.tab)) ?? now);
+      this.changed[a.address] = { s, at };
       dirty = true;
     }
     if (!dirty) return;
@@ -257,7 +296,7 @@ export class Agents {
   }
 
   since(a) {
-    return this.changed[a.address]?.at ?? 0;
+    return idleSinceMs(a.since, this.changed[a.address]?.at, this.tabChangedAt?.get(a.tab)) ?? 0;
   }
 
   // Looking at a done agent makes it idle; it stays with Done until you leave
@@ -270,10 +309,42 @@ export class Agents {
       this.held = cur ? { address: cur.address, rank: RANK[cur.status] ?? 0 } : null;
   }
 
+  heldInDone(a) {
+    return a.address === this.held?.address && this.held.rank === RANK.done && a.status === "idle";
+  }
+
+  childStatuses(a) {
+    return (this.tree?.(a.address) ?? []).map((s) => kidStatus(s.t, this.listed));
+  }
+
+  // Idle long enough is sleep, unless it is focused, held in Done, or parenting
+  // a working/blocked child. The section rank still lifts for that child.
+  displayStatus(a) {
+    return derivedStatus({
+      status: a.status,
+      focused: a.focused,
+      heldInDone: this.heldInDone(a),
+      childStatuses: this.childStatuses(a),
+      since: a.since,
+      changedAt: this.changed[a.address]?.at,
+      tabChangedAt: this.tabChangedAt?.get(a.tab),
+      now: this.now,
+      sleepAfterMs: this.sleepAfterMs ?? DEFAULT_SLEEP_AFTER_MS,
+    });
+  }
+
   rank(a) {
-    const sawDone =
-      a.address === this.held?.address && this.held.rank === RANK.done && a.status === "idle";
-    return sawDone ? RANK.done : (RANK[a.status] ?? 0);
+    return agentSectionRank({
+      status: a.status,
+      focused: a.focused,
+      heldInDone: this.heldInDone(a),
+      childStatuses: this.childStatuses(a),
+      since: a.since,
+      changedAt: this.changed[a.address]?.at,
+      tabChangedAt: this.tabChangedAt?.get(a.tab),
+      now: this.now,
+      sleepAfterMs: this.sleepAfterMs ?? DEFAULT_SLEEP_AFTER_MS,
+    });
   }
 
   sortOptions() {
@@ -468,10 +539,14 @@ export class Agents {
     const sort = sortOf();
     const { all, tree } = agentTreeForRender("agents");
     const now = Date.now();
+    this.now = now;
     const listedAgents = agents();
     this.listed = new Map(listedAgents.map((a) => [a.address, a.status]));
     this.paneOf = new Map(listedAgents.map((a) => [a.address, a.pane]));
-    this.track(listedAgents, now);
+    const tabChangedAt = new Map();
+    for (const sp of spaces()) for (const tab of sp.tabs ?? []) tabChangedAt.set(tab.id, tab.changed_at);
+    this.tabChangedAt = tabChangedAt;
+    this.track(listedAgents, now, tabChangedAt);
     this.hold(listedAgents);
     this.prunePins(all);
     // A sub-agent with a pane shows nested under its listed parent, not twice. The rail has no nesting.
@@ -483,6 +558,7 @@ export class Agents {
       : listedAgents.filter((a) => this.pins.includes(a.address) || isTopLevel(a));
 
     const byPriority = sort.id === "priority";
+    this.tree = tree;
     const urgency = this.urgencies(unordered, tree);
     const ordered = byPriority ? this.byUrgency(unordered, urgency) : unordered;
     const pinned = this.pins.map((p) => ordered.find((a) => a.address === p)).filter(Boolean);
@@ -525,11 +601,10 @@ export class Agents {
     };
   }
 
-  // An agent's urgency is its own or its most urgent sub-agent's.
+  // An agent's urgency is its own (sleep included) or a working/blocked child's.
   urgencies(list, tree) {
-    const kids = (a) =>
-      tree(a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0);
-    return new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...kids(a))]));
+    this.tree = tree;
+    return new Map(list.map((a) => [a.address, this.rank(a)]));
   }
 
   byUrgency(list, urgency) {
@@ -546,7 +621,7 @@ export class Agents {
       ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }]
       : [];
     for (const a of rest) {
-      const rank = urgency.get(a.address) || RANK.idle;
+      const rank = groupRank(urgency, a.address);
       const group = groupOf ? groupOf(a) : { id: `sec-${rank}`, label: SECTION[rank] };
       if (groups.at(-1)?.id === group.id) groups.at(-1).members.push(a);
       else
@@ -563,6 +638,10 @@ export class Agents {
 
   toggleFold(id, cx) {
     if (!this.folded.delete(id)) this.folded.add(id);
+    if (id === SLEEP_SECTION) {
+      this.sectionFolds = { ...this.sectionFolds, [SLEEP_SECTION]: this.folded.has(id) };
+      writeSectionFolds(localStorage, this.sectionFolds);
+    }
     cx.notify();
   }
 
@@ -683,7 +762,7 @@ export class Agents {
           .flex_none()
           .items_center()
           .justify_center()
-          .child(this.status(t, a, true)),
+          .child(this.status(t, { status: this.displayStatus(a) }, true)),
       );
   }
 
@@ -716,7 +795,7 @@ export class Agents {
       (a) => a.focused || (view.shown && view.tree(a.address).some((s) => s.t.address === view.shown)),
     );
     const status = group.status ?? "idle";
-    const isIdle = status === "idle";
+    const nameColor = holdsFocus ? t.foreground : status === "sleep" ? t.dim : status === "idle" ? t.muted : t.foreground;
     return h_flex()
       .id(`agf-${entry.key}`)
       .h(30)
@@ -740,7 +819,7 @@ export class Agents {
           .when(dotColor !== t.muted, (el) =>
             el.child(div().size(6).rounded_full().flex_none().bg(dotColor)),
           )
-          .child(div().min_w(0).truncate().text_color(isIdle && !holdsFocus ? t.muted : t.foreground).child(entry.path))
+          .child(div().min_w(0).truncate().text_color(nameColor).child(entry.path))
           .child(
             h_flex()
               .flex_none()
@@ -791,7 +870,7 @@ export class Agents {
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
-      .child(this.agentName(a, view, t, folder))
+      .child(this.agentName(a, view, t, folder, this.displayStatus(a)))
       .when(Boolean(machine), (el) =>
         el.child(div().text_size(TEXT.badge).text_color(t.dim).child(machine)),
       )
@@ -806,7 +885,7 @@ export class Agents {
             .child(duration(view.now - when)),
         ),
       )
-      .child(this.status(t, a, view.byPriority && !this.pins.includes(a.address)));
+      .child(this.status(t, { status: this.displayStatus(a) }, view.byPriority && !this.pins.includes(a.address)));
   }
 
   // With sub-agents, clicking the icon folds them.
@@ -824,14 +903,14 @@ export class Agents {
 
   // Under a space header the space goes without saying; an automatic tab number
   // says nothing. Without one above (priority, pinned) the row names its space.
-  agentName(a, view, t, folder = null) {
+  agentName(a, view, t, folder = null, shown = a.status) {
     const more = view.details.get(a.address);
     const fallback = a.program?.name || (view.titleContext(a).tabName ?? a.tab_name) || "";
     const namesSpace = view.sort.id !== "grouped" || this.pins.includes(a.address);
     const name = namesSpace
       ? stripFolder(view.spaceName(a, a.space_name || more || fallback), folder)
       : (more ?? fallback);
-    const idle = a.status === "idle" && !a.focused;
+    const color = a.focused ? t.foreground : shown === "sleep" ? t.dim : shown === "idle" ? t.muted : t.foreground;
     return h_flex()
       .flex_1()
       .min_w(0)
@@ -842,7 +921,7 @@ export class Agents {
           .min_w(0)
           .max_w(namesSpace && more ? 120 : 200)
           .truncate()
-          .text_color(idle ? t.muted : t.foreground)
+          .text_color(color)
           .child(name),
       )
       .when(namesSpace && Boolean(more), (el) =>

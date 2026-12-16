@@ -78,9 +78,21 @@ Modified files:
   (`shared("agents.group-folders")`, on by default) goes back to flat rows. Agent order follows the drawn rows.
 - `git/pr-status.js`: finds each checkout's issue (git-config link, PR closing references,
   "Closes #N", or a branch number checked against GitHub) and carries it with the PRs.
-- `mod.json`: settings for this layout.
+- `mod.json`: settings for this layout, including `agents.sleep_after` (default `24h`).
+- `views/agent-sleep.js`, `views/agents.js` and `views/space-agents.js`: an idle agent quiet for
+  that long is Sleep. In Priority it sits in a Sleep section after Idle, folded until opened
+  (the choice is kept in `agents.section-folds`). A focused agent, a Done hold, a working or
+  blocked child, or a missing timestamp stays out of Sleep. `since` from the core wins over
+  the local stamp. Spaces rows use the moon and dimmer text. Rank numbers for the older
+  sections are unchanged, so `sec-4` is still Needs you and saved folder folds stay put.
+- `views/sidebar-settings.js` and `mod.schema.json`: both views merge the same defaults, and
+  Better Config can edit `git.retry_after`, `pull_request_status` and `agents.sleep_after`.
+- `views/spaces.js`, `views/agents.js` and `views/panel-toggle.js` skip polls, `hc` and command
+  loops while `checking()`, so `herdr-app check` does not warn.
 
 Added files: `views/card.js`, `views/groups.js`, `views/space-agents.js`, `views/space-nav.js`,
-`views/file-new-space.js`, `views/follow-key.js`, `git/project-icons.js`, and icons
+`views/file-new-space.js`, `views/follow-key.js`, `views/agent-sleep.js`, `views/sidebar-settings.js`,
+`git/project-icons.js`, and icons
 (`bot`, `moon`, `copy`, `ellipsis`, `external`, `folder`, `folder-plus`, `github`, `issue`, `issue-closed`,
-`panel-bottom`, `plug`). Removed: `mod.schema.json`, `icons/sliders.svg`.
+`panel-bottom`, `plug`). `mod.schema.json` is restored so Mod settings can edit the durations.
+Removed: `icons/sliders.svg`.
