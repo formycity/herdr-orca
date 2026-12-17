@@ -7,6 +7,7 @@ import { v_flex, h_flex } from "gpui-base";
 import {
   agents,
   terminals,
+  panes,
   focused,
   spaces,
   run,
@@ -24,7 +25,7 @@ import { findNode, hasSpacesView } from "./find-node.js";
 import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
 import { clampOffset, rowWindow, thumbGeometry } from "./row-window.js";
 import { renderBatch } from "./render-batch.js";
-import { agentTrees } from "./agent-tree.js";
+import { agentTrees, applyAdopted } from "./agent-tree.js";
 import { agentTitleContext, agentTooltip, cleanTitle, resolveAgentTitle } from "./agent-title.js";
 import {
   GROUP_KEY,
@@ -55,8 +56,12 @@ import { loadSidebarSettings, sleepAfterFrom } from "./sidebar-settings.js";
 
 export { RANK };
 
+export const ADOPT_KEY = "better-sidebar.adopted";
+
 export const agentTreeForRender = renderBatch(() => {
-  const all = terminals();
+  const raw = terminals();
+  const shown = new Set(panes().map((p) => p.terminal).filter(Boolean));
+  const all = applyAdopted(raw, shared(ADOPT_KEY), shown);
   return { all, tree: agentTrees(all) };
 });
 

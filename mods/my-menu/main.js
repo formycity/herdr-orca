@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec, shared, setShared } from "herdr";
+import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, agents, spaces, panes, exec, shared, setShared } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -29,6 +29,29 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
+const ADOPT_KEY = "better-sidebar.adopted";
+const machineOf = (addr) => (String(addr ?? "").includes("/") ? String(addr).split("/")[0] : "");
+
+// Other live panes on this pane's machine. Core cannot reparent, so the sidebar
+// records the choice and the pane is parked under that one.
+function moveTargets(term) {
+  if (!term || term.parent || term.state !== "live") return [];
+  const mine = machineOf(term.address);
+  const out = [];
+  for (const p of panes()) {
+    if (!p.terminal || p.terminal === term.address) continue;
+    const other = terminals().find((t) => t.address === p.terminal);
+    if (!other || other.state !== "live" || machineOf(other.address) !== mine) continue;
+    if (!other.program?.agent && !agents().some((a) => a.address === other.address)) continue;
+    const space = spaces().find((s) => s.tabs.some((tab) => tab.id === p.tab));
+    const tab = space?.tabs.find((tab) => tab.id === p.tab);
+    const who = p.name || other.title || other.program?.name || other.address;
+    const where = [space?.name, tab?.name].filter(Boolean).join(" · ");
+    out.push({ parent: other.address, label: where ? `${who} · ${where}` : String(who) });
+  }
+  return out;
+}
+
 function items(p, git) {
   p = p ?? {};
   const tg = p.target ?? {};
@@ -41,12 +64,14 @@ function items(p, git) {
       const allPanes = panes();
       const targetPane = allPanes.find((x) => x.pane === tg.pane);
       const canDetach = Boolean(targetPane?.terminal) && allPanes.filter((x) => x.tab === targetPane.tab).length > 1;
+      const canMove = moveTargets(term).length > 0;
       // Once they go to the program, Shift+right-click still opens this menu.
       const toProgram = term?.labels?.["herdr.right-click"] === "program";
       return [
         ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
         ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
         ...(canDetach ? [["Move to new tab", `my-tabs.detach-pane:${tg.pane}`, {}]] : []),
+        ...(canMove ? [["Move under…", "move-under", { terminal: term.address }]] : []),
         ["Zoom", "pane.zoom", { pane: tg.pane }],
         ...(term
           ? [
@@ -66,6 +91,13 @@ function items(p, git) {
         // my-tabs checks it: the last tab of a worktree space removes the worktree instead.
         ["Close", `my-tabs.close-tab:${tg.id}`, {}],
       ];
+    case "move-under": {
+      const term = terminals().find((t) => t.address === tg.terminal);
+      const targets = moveTargets(term);
+      return targets.length
+        ? targets.map((t) => [t.label, "adopt", { child: term.address, parent: t.parent }])
+        : [["No other pane on this machine", "noop", {}]];
+    }
     case "space":
       return [
         ["Rename", "space.rename", { id: tg.id }],
@@ -98,6 +130,7 @@ const closes = (it) => it[0].startsWith("Close");
 function menuIcon(it) {
   const command = it[1];
   if (command === "hibernate") return `mods/hibernate/${it[2].action === "wake" ? "sun" : "moon"}.svg`;
+  if (command === "move-under" || command === "adopt") return "mods/workspace-chrome/terminal.svg";
   if (command.startsWith("my-tabs.detach-pane")) return "mods/my-pane/pop-out.svg";
   const name = closes(it) ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "move-folder" ? "folder" : command === "note" ? "file-text" : command === "app.help" ? "terminal" : command === "app.theme" || command === "project-settings" ? "settings" : command === "pane.split" ? "panel-right" : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
@@ -147,7 +180,16 @@ export default class Menu extends View {
     }
     else if (it[1] === "note") openOverlay({ mod: "better-sidebar", kind: "dialog", width: 460, height: 290, props: { view: "note", space: it[2].space } });
     else if (it[1] === "hibernate") setShared("hibernate.request", { nonce: Date.now(), ...it[2] });
-    else run(it[1], it[2]);
+    else if (it[1] === "move-under") {
+      const n = moveTargets(terminals().find((t) => t.address === it[2].terminal)).length;
+      openOverlay({ mod: "my-menu", kind: "popup", width: 340, height: Math.min(420, 28 + Math.max(n, 1) * 31), props: { tab: "move-under", target: { terminal: it[2].terminal } } });
+    }
+    else if (it[1] === "adopt") {
+      const cur = shared(ADOPT_KEY);
+      setShared(ADOPT_KEY, { ...(cur && typeof cur === "object" ? cur : {}), [it[2].child]: it[2].parent });
+      run("terminal.park", { terminal: it[2].child });
+    }
+    else if (it[1] !== "noop") run(it[1], it[2]);
   }
 
   render(cx) {

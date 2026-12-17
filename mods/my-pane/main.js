@@ -6,7 +6,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, spaces, machines, props, run, theme, home, exec, shared, setShared, checking } from "herdr";
+import { panes, spaces, machines, props, run, theme, home, exec, shared, setShared, checking, terminals, agents, openOverlay } from "herdr";
 
 const REMOTE_HOMES_KEY = "my-pane.remote-homes";
 const RETRY_MS = 30 * 1000;
@@ -150,6 +150,14 @@ export default class Pane extends View {
     const st = p.status;
     const pane = p.pane;
     const canDetach = Boolean(p.terminal) && all.filter((x) => x.tab === p.tab).length > 1;
+    const term = terminals().find((x) => x.address === p.terminal);
+    const mine = p.terminal?.includes("/") ? p.terminal.split("/")[0] : "";
+    const canMove = Boolean(term && !term.parent && term.state === "live" && all.some((other) => {
+      if (!other.terminal || other.terminal === p.terminal) return false;
+      const host = terminals().find((x) => x.address === other.terminal);
+      return host && host.state === "live" && (host.address.includes("/") ? host.address.split("/")[0] : "") === mine
+        && (host.program?.agent || agents().some((a) => a.address === host.address));
+    }));
     const machine = machineOf(p);
     const homes = machine ? readRemoteHomes()[machine] : home();
     const dir = folder(p.cwd, homes);
@@ -176,6 +184,16 @@ export default class Pane extends View {
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }, "Split right"))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }, "Split down"))
         .when(canDetach, el => el.child(this.button(t, `ph-t-${pane}`, "pop-out", `my-tabs.detach-pane:${pane}`, {}, "Move to new tab")))
+        .when(canMove, (el) => el.child(
+          div().id(`ph-under-${pane}`).p(3).rounded(4).text_color(t.dim)
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .tooltip("Move under another pane")
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              openOverlay({ mod: "my-menu", kind: "popup", width: 340, height: 280, props: { tab: "move-under", target: { terminal: p.terminal } } });
+            })
+            .child(svg("mods/workspace-chrome/terminal.svg").size(14)),
+        ))
         .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }, p.zoomed ? "Unzoom" : "Zoom"))
         .child(this.button(t, `ph-x-${pane}`, "close", `my-tabs.close-pane:${pane}`, {}, "Close pane")));
   }
