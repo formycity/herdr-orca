@@ -11,7 +11,7 @@ const { pathToFileURL } = require("node:url");
   const { buildSnapshot, machineBarModels, machineCardModels, parseSnapshot } = await import(pathToFileURL(path.join(__dirname, "lib/sync.js")).href);
   const { compactBarWidth } = await import(pathToFileURL(path.join(__dirname, "lib/view.js")).href);
   const {
-    coerceSpend, formatCost, isSpendCurrent, localDate, parseSpend, spendBarText, spendBarWidth, spendCard,
+    coerceSpend, formatCost, isSpendCurrent, localDate, modelLabel, parseSpend, spendBarText, spendBarWidth, spendCard,
   } = await import(pathToFileURL(path.join(__dirname, "lib/spend.js")).href);
 
   assert.ok(PROVIDERS.some((p) => p.id === "agy"), "agy provider is registered");
@@ -263,7 +263,14 @@ const { pathToFileURL } = require("node:url");
   assert.match(spendView.summary, /2 unpriced/);
   assert.ok(spendView.rows.length <= 4);
   assert.equal(spendView.rows[0].label, 'elo/gpt, "fast"');
+  assert.equal(spendView.rows[0].tag, "elo");
+  assert.equal(spendView.rows[0].name, 'gpt, "fast"');
   assert.equal(spendView.rows[0].cost, "$3.25");
+  assert.equal(modelLabel("gpt-6-luna").tag, null);
+  assert.equal(modelLabel("gateway/gpt-6.3-astra").tag, "gateway");
+  assert.equal(modelLabel("gateway/gpt-6.3-astra").name, "gpt-6.3-astra");
+  assert.equal(modelLabel("foo bar/baz").tag, null, "a spaced prefix is not a route tag");
+  assert.equal(modelLabel("a/b/c").name, "b/c");
 
   // Same rows, magpie column order and CRLF, must not depend on indexes.
   const magpieOrder = "time,agent,requested_model,provider,model,input_tokens,output_tokens,cache_write_tokens,cache_read_tokens,reasoning_tokens,cost_usd,status,provider_key_id,provider_account";

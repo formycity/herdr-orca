@@ -219,6 +219,18 @@ function modelKey(row) {
     || "(unknown)";
 }
 
+// `elo/grok-4.7` → { tag: "elo", name: "grok-4.7" }. A bare name has no tag.
+// Only a single prefix token counts; `foo bar/baz` stays one label.
+export function modelLabel(key) {
+  const s = String(key ?? "").trim();
+  const i = s.indexOf("/");
+  if (i <= 0 || i >= s.length - 1) return { tag: null, name: s };
+  const tag = s.slice(0, i);
+  const name = s.slice(i + 1).trim();
+  if (!name || /\s/.test(tag)) return { tag: null, name: s };
+  return { tag, name };
+}
+
 function agentKey(row) {
   return String(row.agent ?? "").trim() || "(unknown)";
 }
@@ -357,10 +369,15 @@ export function spendCard(spend) {
     title: "Today's API spend",
     total: formatCost(clean.costUsd, plus),
     summary: parts.join(" · "),
-    rows: clean.byModel.slice(0, TOP).map((row) => ({
-      label: row.key,
-      detail: plural(row.calls, "call"),
-      cost: formatCost(row.costUsd, row.unpricedCalls > 0),
-    })),
+    rows: clean.byModel.slice(0, TOP).map((row) => {
+      const parts = modelLabel(row.key);
+      return {
+        label: row.key,
+        tag: parts.tag,
+        name: parts.name,
+        detail: plural(row.calls, "call"),
+        cost: formatCost(row.costUsd, row.unpricedCalls > 0),
+      };
+    }),
   };
 }

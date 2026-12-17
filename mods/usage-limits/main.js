@@ -27,6 +27,8 @@ const FETCH_EVERY = 5 * 60;       // s, installed local providers
 const MISSING_EVERY = 60 * 60;    // s, not-installed local providers
 const REMOTE_EVERY = 60;          // s, read-only poll of remote data/usage-limits.json
 const STALE_READ_MS = 20 * 1000;  // ms, reap wedged remote reads
+const SPEND_FILE = "data/usage-limits.spend.csv";
+const SPEND_TIMEOUT_MS = 45 * 1000; // ms, magpie CSV; a wedged attempt is reaped after this
 const HOME_TIMEOUT_MS = 10 * 1000;
 const REFRESH_COOLDOWN = 30;      // s
 const SESSION_EVERY = 10 * 1000;  // ms, at most this often on hover
@@ -93,6 +95,7 @@ export default class UsageLimits extends View {
     this.spend = coerceSpend(shared(KEY_SPEND)); // last reading; null when missing or unusable
     this.spendInstalled = null;
     this.spendBusy = false;
+    this.spendStarted = 0;   // ms, so a hung exec cannot block the next attempt forever
     this.lastSpendFetch = 0;
     this.publishing = false;
     this.publishDirty = false;
@@ -244,31 +247,42 @@ export default class UsageLimits extends View {
   }
 
   // Local magpie only. Never pass `on:` — a remote machine's spend arrives through its snapshot.
+  // The CSV is written to a file: a day's usage is hundreds of KB, and piping that
+  // through exec can fill the pipe and never exit. A hung attempt is reaped so the
+  // next tick can try again; otherwise yesterday's reading stays up and the $ disappears.
   fetchSpend(cx) {
-    if (checking() || this.spendBusy) return;
+    if (checking()) return;
+    if (this.spendBusy && Date.now() - (this.spendStarted ?? 0) < SPEND_TIMEOUT_MS + 5000) return;
+    const token = Date.now();
     this.spendBusy = true;
+    this.spendStarted = token;
     this.lastSpendFetch = now();
     cx.spawn(async (cx) => {
       const prev = this.spend;
       let next = prev;
+      const file = `${appHome().replace(/\/$/, "")}/${SPEND_FILE}`;
       try {
-        const r = await exec("sh", [`${appHome()}/mods/${MOD}/helpers/magpie-spend.sh`]);
+        const r = await exec("sh", [`${appHome()}/mods/${MOD}/helpers/magpie-spend.sh`, file], { timeout: SPEND_TIMEOUT_MS });
+        if (this.spendStarted !== token) return;
         if (r.code === 127) {
           this.spendInstalled = false;
           next = null;
         } else if (r.code === 0) {
           this.spendInstalled = true;
-          const parsed = parseSpend(r.stdout, now());
+          const text = await readTextFile(file);
+          const parsed = text == null ? null : parseSpend(text, now());
           // A broken CSV is not an empty day: keep the last reading if it is still today.
           next = parsed ?? (isSpendCurrent(prev, now()) ? prev : null);
         } else if (!isSpendCurrent(prev, now())) {
           next = null;
         }
       } catch {
+        if (this.spendStarted !== token) return;
         if (!isSpendCurrent(prev, now())) next = null;
       } finally {
-        this.spendBusy = false;
+        if (this.spendStarted === token) this.spendBusy = false;
       }
+      if (this.spendStarted !== token) return;
       const changed = JSON.stringify(prev ?? null) !== JSON.stringify(next ?? null);
       this.rememberSpend(next);
       if (changed) this.publishLocal(cx);
@@ -476,7 +490,14 @@ export default class UsageLimits extends View {
         .child(div().flex_none().whitespace_nowrap().child(card.total)))
       .child(div().text_size(11).text_color(t.dim).truncate().child(card.summary))
       .children(card.rows.map((r, i) => h_flex().id(`ul-spend-row-${machineKey}-${i}`).gap(8).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(r.label))
+        .when(Boolean(r.tag), (e) => e.tooltip(r.label))
+        .child(h_flex().flex_1().min_w(0).gap(6).items_center()
+          .child(div().min_w(0).truncate().text_color(t.muted)
+            .when(Boolean(r.tag), (n) => n.flex_initial())
+            .when(!r.tag, (n) => n.flex_1())
+            .child(r.name))
+          .when(Boolean(r.tag), (e) => e.child(div().flex_none().h(16).px(5).flex().items_center().rounded(4).bg(t.raised).text_size(10).text_color(t.dim).child(r.tag)))
+          .when(Boolean(r.tag), (e) => e.child(div().flex_1().min_w(0))))
         .child(div().flex_none().whitespace_nowrap().text_size(11).text_color(t.dim).child(r.detail))
         .child(div().w(72).flex_none().flex().justify_end().whitespace_nowrap().child(r.cost))));
   }
