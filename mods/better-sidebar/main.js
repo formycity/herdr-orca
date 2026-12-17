@@ -22,4 +22,8 @@ export default class BetterSidebar extends View {
   render(cx) {
     return this.part.render(cx);
   }
+
+  close(cx) {
+    return this.part.close?.(cx);
+  }
 }

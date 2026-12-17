@@ -7,6 +7,7 @@ import { DEFAULT_SLEEP_AFTER, DEFAULT_SLEEP_AFTER_MS } from "./agent-sleep.js";
 export const DEFAULT_SETTINGS = {
   git: { retry_after: "15s" },
   pull_request_status: true,
+  live_ports: false,
   agents: { sleep_after: DEFAULT_SLEEP_AFTER },
 };
 

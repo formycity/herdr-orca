@@ -27,7 +27,7 @@ function leaf(schema, dotted) {
   const { mergeSettings, duration } = await loadSettingsFns();
   const mod = JSON.parse(read("mod.json"));
   const schema = JSON.parse(read("mod.schema.json"));
-  const defaults = { git: { retry_after: "15s" }, pull_request_status: true, agents: { sleep_after: "24h" } };
+  const defaults = { git: { retry_after: "15s" }, pull_request_status: true, live_ports: false, agents: { sleep_after: "24h" } };
 
   const problems = [];
   const merged = mergeSettings(defaults, mod.settings, problems);
@@ -68,6 +68,9 @@ function leaf(schema, dotted) {
   const pr = leaf(schema, "pull_request_status");
   assert.equal(pr?.type, "boolean");
   assert.equal(pr?.default, true);
+  const ports = leaf(schema, "live_ports");
+  assert.equal(ports?.type, "boolean");
+  assert.equal(ports?.default, false);
   assert.equal(typeof pr?.title, "string");
   assert.equal(typeof pr?.description, "string");
 
@@ -77,6 +80,7 @@ function leaf(schema, dotted) {
   assert.match(shared, /sleep_after: DEFAULT_SLEEP_AFTER/);
   assert.match(shared, /retry_after: "15s"/);
   assert.match(shared, /pull_request_status: true/);
+  assert.match(shared, /live_ports: false/);
   assert.match(spaces, /loadSidebarSettings/);
   assert.match(spaces, /from "\.\/sidebar-settings\.js"/);
   assert.doesNotMatch(spaces, /const DEFAULT_SETTINGS/);

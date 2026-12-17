@@ -1,6 +1,6 @@
-// The hover card beside a worktree row: its PR, its issue and its live ports,
-// and its note, drawn like Herdr's menus. Opened by spaces.js as a window overlay with props
-// { view: "card", space, folder, machine, prs, issue }.
+// The hover card beside a worktree row: its PR, its issue and its note, drawn like
+// Herdr's menus. Opened by spaces.js as a window overlay. A click on the plug opens
+// the same view with portsOnly, as a popup.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, theme, shared, setShared, closeOverlay, openOverlay, exec, settings, notify, spaces } from "herdr";
@@ -9,6 +9,8 @@ import { TEXT, SIZE, RADIUS, Icon } from "./ui.js";
 import { noteOf, openNote } from "./notes.js";
 
 export const HOVER_KEY = "better-sidebar.hover";
+// The live-ports list, opened by a click on the plug. Not a hover card.
+export const PORTS_KEY = "better-sidebar.ports";
 // A hovered row's fresh PR and issue (spaces.js refreshHovered): { space, prs?, issue?, loading }.
 export const LIVE_KEY = "better-sidebar.card-live";
 
@@ -29,6 +31,15 @@ const stop = (_e, cx) => cx.stop_propagation();
 
 export class Card {
   init() {}
+
+  // A click beside a popup closes it without telling the spaces list. Clear the
+  // open mark so the plug can open again on the next click.
+  close() {
+    const p = props();
+    if (!p?.portsOnly) return;
+    const open = shared(PORTS_KEY);
+    if (open?.overlay === p.overlay) setShared(PORTS_KEY, null);
+  }
 
   // Leaving the card closes it unless the pointer went back to its row.
   // cardAt is when the pointer last entered, so a hover-out that never arrives
@@ -123,6 +134,12 @@ export class Card {
     const failed = Boolean(mine && live.failed), updated = src.updated;
     const ports = shared("live-ports")?.bySpace?.[p.space] ?? [];
     const mono = settings().font_family ?? "JetBrains Mono";
+    if (p.portsOnly) {
+      const rows = ports.length
+        ? [this.label(t, ports.length === 1 ? "Live port" : `Live ports · ${ports.length}`), ...ports.map((port) => this.port(t, port, mono))]
+        : [div().px(8).py(6).text_size(TEXT.caption).text_color(t.dim).child("No live ports")];
+      return v_flex().id("space-ports").w_full().p(5).gap(1).bg(t.popover).text_color(t.foreground).children(rows);
+    }
     const sections = [];
     const space = spaces().find((s) => s.id === p.space), note = noteOf(space);
     if (note) sections.push([this.label(t, "Note"), this.note(t, space, note)]);
@@ -138,7 +155,7 @@ export class Card {
         color: open ? t.ansi2 : t.ansi5, state: open ? "Open" : "Closed", title: issue.title,
         repo: issue.repository, number: issue.number, pr: false, url: issue.url })]);
     }
-    if (ports.length) sections.push([this.label(t, `Live ports · ${ports.length}`), ...ports.map((port) => this.port(t, port, mono))]);
+    // Ports are a click on the plug, not part of this hover card.
     return v_flex().id("space-card").w_full().p(5).gap(1).bg(t.popover).text_color(t.foreground)
       .on_hover((hovered, cx) => this.hover(hovered, cx))
       .children(sections.flatMap((rows, n) => (n ? [this.divider(t), ...rows] : rows)))

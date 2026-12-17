@@ -32,7 +32,7 @@ import { duration } from "../settings.js";
 import { DEFAULT_SETTINGS, loadSidebarSettings, sleepAfterFrom } from "./sidebar-settings.js";
 import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge } from "./ui.js";
-import { HOVER_KEY, LIVE_KEY } from "./card.js";
+import { HOVER_KEY, LIVE_KEY, PORTS_KEY } from "./card.js";
 import { noteOf, openNote } from "./notes.js";
 import { SpaceAgents, inlineAgents, setInlineAgents } from "./space-agents.js";
 import { ORDER_KEY } from "./space-nav.js";
@@ -257,6 +257,7 @@ export class Spaces {
     cx.spawn(async (cx) => {
       const { settings } = await loadSidebarSettings();
       this.settings = settings;
+      if (!settings.live_ports) this.closePorts();
       this.agents?.setSleepAfter(sleepAfterFrom(settings));
       cx.notify();
     });
@@ -1457,7 +1458,7 @@ export class Spaces {
     return (this.frame?.sleeping ?? shared("hibernate.sleeping"))?.[w.id] ?? null;
   }
 
-  // Ports listening in this space's checkout, published by the live-ports mod; listed in the hover card.
+  // Ports listening in this space's checkout, published by the live-ports mod. The plug lists them on click.
   ports(w) {
     return (this.frame?.ports ?? shared("live-ports"))?.bySpace?.[w.id] ?? [];
   }
@@ -1499,16 +1500,7 @@ export class Spaces {
             .child(Icon("note", 13)),
         ),
       )
-      .when(ports.length > 0, (el) =>
-        el.child(
-          div()
-            .id(`space-ports-${w.id}`)
-            .flex_none()
-            .text_color(t.muted)
-            .tooltip(`${ports.length} live port${ports.length === 1 ? "" : "s"}: ${ports.map((p) => p.port).join(", ")}`)
-            .child(Icon("plug", 13)),
-        ),
-      )
+      .when(this.showPorts() && ports.length > 0, (el) => el.child(this.portButton(w, t)))
       .when(Boolean(status?.issue), (el) => el.child(this.issueBadge(w, t)))
       .when(Boolean(status?.prs.length), (el) => el.child(this.prBadge(w, t)))
       .when(Boolean(status?.error), (el) =>
@@ -1692,9 +1684,9 @@ export class Spaces {
   openCard(w) {
     const status = this.checkoutStatus(w);
     const prs = status?.prs ?? [], issue = status?.issue ?? null;
-    const ports = shared("live-ports")?.bySpace?.[w.id] ?? [];
     const b = this.rowBounds[w.id];
-    if ((!prs.length && !issue && !ports.length && !noteOf(w)) || !b) return;
+    // Ports open from the plug, not from resting on the row.
+    if ((!prs.length && !issue && !noteOf(w)) || !b) return;
     if (this.card?.space === w.id) return;
     this.closeCard();
     // A window, not a popup: it doesn't take the keyboard from the terminal.
@@ -1716,6 +1708,62 @@ export class Spaces {
     this.card = { id, space: w.id };
     const h = shared(HOVER_KEY) ?? {};
     if (h.row !== w.id || h.overlay !== id) setShared(HOVER_KEY, { ...h, row: w.id, overlay: id });
+  }
+
+  // Off unless Mod settings turns Live ports on.
+  showPorts() {
+    return this.settings?.live_ports === true;
+  }
+
+  // Click the plug to list ports. Hover does not open it; a second click closes it.
+  portButton(w, t) {
+    const open = shared(PORTS_KEY)?.space === w.id;
+    return div()
+      .id(`space-ports-${w.id}`)
+      .flex_none()
+      .cursor_pointer()
+      .text_color(open ? t.accent : t.muted)
+      .hover((s) => s.text_color(open ? t.accent : t.foreground))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.togglePorts(w, cx);
+      })
+      .child(Icon("plug", 13));
+  }
+
+  togglePorts(w, cx) {
+    if (!this.showPorts()) return;
+    const open = shared(PORTS_KEY);
+    if (open?.space === w.id) {
+      this.closePorts();
+      cx.notify();
+      return;
+    }
+    this.hoverToken = null;
+    this.closePorts();
+    this.closeCard();
+    const ports = this.ports(w);
+    if (!ports.length) return;
+    const b = this.rowBounds[w.id];
+    const id = openOverlay({
+      mod: "better-sidebar",
+      kind: "popup",
+      width: 340,
+      height: Math.min(360, 36 + ports.length * 28),
+      ...(b ? { at: { x: b.x + b.width + 8, y: b.y } } : {}),
+      props: { view: "card", portsOnly: true, space: w.id },
+    });
+    setShared(PORTS_KEY, { space: w.id, overlay: id });
+    cx.notify();
+  }
+
+  closePorts() {
+    const open = shared(PORTS_KEY);
+    if (!open?.overlay) return;
+    closeOverlay(open.overlay);
+    setShared(PORTS_KEY, null);
   }
 
   closeCard() {
@@ -1793,7 +1841,7 @@ export class Spaces {
   rowTitle(w, g, tree, t) {
     const ports = this.ports(w);
     // A port is the title's only cue when there is no detail line; with one, it stays below.
-    const portOnTitle = ports.length > 0 && !this.hasDetail(w, g);
+    const portOnTitle = this.showPorts() && ports.length > 0 && !this.hasDetail(w, g);
     return h_flex()
       .gap(9)
       .items_center()
@@ -1806,16 +1854,7 @@ export class Spaces {
       .when((Boolean(tree) || !this.isMain(g)) && this.hasAgents(w, g) && (this.hovering === w.id || this.agentsHidden(w, g)), (el) =>
         el.child(this.foldAgentsButton(w, g, t)),
       )
-      .when(portOnTitle, (el) =>
-        el.child(
-          div()
-            .id(`space-ports-${w.id}`)
-            .flex_none()
-            .text_color(t.muted)
-            .tooltip(`${ports.length} live port${ports.length === 1 ? "" : "s"}: ${ports.map((p) => p.port).join(", ")}`)
-            .child(Icon("plug", 13)),
-        ),
-      );
+      .when(portOnTitle, (el) => el.child(this.portButton(w, t)));
   }
 
   foldAgentsButton(w, g, t) {

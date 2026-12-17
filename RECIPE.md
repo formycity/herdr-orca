@@ -23,7 +23,7 @@ at 12,16 over the sidebar. The root background is `canvas`; terminals have 14×1
     the first), and inside it your **folders** (tinted blocks: chevron, colored folder icon, name,
     count, **⋯**), then the spaces in no folder at the same indent. A repo's main checkout lists its worktrees under it (`├─`/`└─` with a branch icon).
     Each row has a second line: branch, `primary` badge on a main checkout, ↑/↓ when active, then a
-    plug icon when it has live ports, the linked issue (green circle `#243`, purple when closed) and
+    plug icon when Live ports is on (off by default; click it to list them), the linked issue (green circle `#243`, purple when closed) and
     its PR (state icon `#453`, green open, red closed/failed, purple merged, grey draft).
     Under each space or worktree, its **agents** (26px rows lined up with its name: program icon,
     tab name, time in this state, status) and their **sub-agents** (24px rows on tree lines, any
@@ -85,8 +85,8 @@ Project settings, Open in VS Code (cmd-g) and context menus (`my-menu`).
   thumb) because Herdr can't move a native scroll area from code. Hovering a
   repo row shows **⌄/›** (fold its worktrees, remembered; stays visible while folded), **⋯** (the
   menu) and **+** (Create worktree for that repo). Hovering any row ~450ms opens the **hover card**:
-  Note, Pull request, Issue and Live ports sections; a row opens the viewer, icons copy the link or open
-  GitHub, a port opens in the browser; it closes 250ms after the pointer leaves row and card.
+  Note, Pull request and Issue sections; a row opens the viewer, icons copy the link or open
+  GitHub; it closes 250ms after the pointer leaves row and card.
 - **Folder files**: a folder belongs to the machine where it was made. Each machine keeps its own
   `~/.config/herdr-app/data/folders.json` in its Herdr home: that machine's folders (one name,
   color and order each), the projects filed in them and their folds. This window reads every
