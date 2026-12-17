@@ -1650,10 +1650,14 @@ export class Spaces {
     }
     this.hoverToken = null;
     if (!this.card) return;
+    const leftAt = Date.now();
     if (h.row === w.id) setShared(HOVER_KEY, { ...h, row: null });
     cx.timer.after(CARD_CLOSE_MS, () => {
       const now = shared(HOVER_KEY) ?? {};
-      if (this.card && !now.card && now.row !== this.card.space) this.closeCard();
+      // Keep it only if the pointer entered the card as it left the row.
+      // A card flag left over from opening must not pin the window open.
+      const onCard = Boolean(now.card) && (now.cardAt ?? 0) >= leftAt - 80;
+      if (this.card && !onCard && now.row !== this.card.space) this.closeCard();
     });
   }
 
@@ -1693,8 +1697,6 @@ export class Spaces {
     if ((!prs.length && !issue && !ports.length && !noteOf(w)) || !b) return;
     if (this.card?.space === w.id) return;
     this.closeCard();
-    const h = shared(HOVER_KEY) ?? {};
-    if (h.row !== w.id) setShared(HOVER_KEY, { ...h, row: w.id });
     // A window, not a popup: it doesn't take the keyboard from the terminal.
     const id = openOverlay({
       mod: "better-sidebar",
@@ -1712,11 +1714,17 @@ export class Spaces {
       },
     });
     this.card = { id, space: w.id };
+    const h = shared(HOVER_KEY) ?? {};
+    if (h.row !== w.id || h.overlay !== id) setShared(HOVER_KEY, { ...h, row: w.id, overlay: id });
   }
 
   closeCard() {
-    if (this.card) closeOverlay(this.card.id);
+    const id = this.card?.id;
     this.card = null;
+    if (!id) return;
+    closeOverlay(id);
+    const h = shared(HOVER_KEY) ?? {};
+    if (h.overlay === id) setShared(HOVER_KEY, { row: null, card: false, overlay: null });
   }
 
   // Where the dragged space would land.
@@ -1937,6 +1945,8 @@ export class Spaces {
   }
 
   renderFrame(spaceList, groups) {
+    const hover = shared(HOVER_KEY) ?? {};
+    if (this.card && hover.overlay !== this.card.id) this.card = null;
     const t = theme();
     const zoom = settings().zoom || 1;
     const layoutWidth = this.widthWin == null ? findNode(layout(), "sidebar")?.size?.px : undefined;

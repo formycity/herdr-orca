@@ -19,6 +19,7 @@ import {
   settings,
   checking,
 } from "herdr";
+import { dismissHoverCard } from "./card.js";
 import { findNode, hasSpacesView } from "./find-node.js";
 import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
 import { clampOffset, rowWindow, thumbGeometry } from "./row-window.js";
@@ -464,6 +465,9 @@ export class Agents {
       .border_t(1)
       .border_color(t.border)
       .text_size(TEXT.body)
+      // The port card is another window; leaving a space row into this list
+      // often gets no hover-out, so the card would stay up. Entering here closes it.
+      .on_hover((on) => { if (on) dismissHoverCard(); })
       .when(!view.collapsed, (el) => el.child(this.heading(view.sort, t)))
       .when(view.list.length === 0 && !view.collapsed, (el) => el.child(this.emptyMessage(t)))
       .child(this.renderList(view, t))

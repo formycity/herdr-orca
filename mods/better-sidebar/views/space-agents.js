@@ -8,6 +8,7 @@ import { kidStatus, duration, icon, statusMark, agentTreeForRender } from "./age
 import { derivedStatus, mostUrgent, idleSinceMs, DEFAULT_SLEEP_AFTER_MS } from "./agent-sleep.js";
 import { agentTrees } from "./agent-tree.js";
 import { agentTitleContext, agentTooltip, resolveAgentTitle } from "./agent-title.js";
+import { dismissHoverCard } from "./card.js";
 
 // Spaces drawing agents inline; the footer and the spaces header read and set it.
 export const INLINE_KEY = "better-sidebar.inline-agents";
@@ -185,6 +186,7 @@ export class SpaceAgents {
       .when(a.focused, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
       .tooltip(agentTooltip(a, ctx))
+      .on_hover((on) => { if (on) dismissHoverCard(); })
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(shown === "sleep" ? div().flex_none().opacity(0.62).child(pic) : pic))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(color).child(name))
@@ -251,6 +253,7 @@ export class SpaceAgents {
       .cursor_pointer()
       .when(on, (el) => el.bg(t.raised))
       .hover((x) => x.bg(t.hover))
+      .on_hover((on) => { if (on) dismissHoverCard(); })
       .on_click(() => this.open(k.address))
       .children(s.lines.map((l) => this.line(l, t)))
       .when(Boolean(pic), (el) => el.child(div().flex_none().mr(7).opacity(0.85).child(pic)))

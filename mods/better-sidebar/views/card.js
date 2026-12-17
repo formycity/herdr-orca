@@ -12,6 +12,15 @@ export const HOVER_KEY = "better-sidebar.hover";
 // A hovered row's fresh PR and issue (spaces.js refreshHovered): { space, prs?, issue?, loading }.
 export const LIVE_KEY = "better-sidebar.card-live";
 
+// The spaces list owns the card, but the pointer can leave into the agents list
+// without a hover-out (the card is another window). Either side can close it.
+export function dismissHoverCard() {
+  const h = shared(HOVER_KEY) ?? {};
+  if (!h.overlay && !h.row && !h.card) return;
+  if (h.overlay) closeOverlay(h.overlay);
+  setShared(HOVER_KEY, { row: null, card: false, overlay: null });
+}
+
 const ago = (ms) => {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
   return s < 45 ? "just now" : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
@@ -22,12 +31,19 @@ export class Card {
   init() {}
 
   // Leaving the card closes it unless the pointer went back to its row.
+  // cardAt is when the pointer last entered, so a hover-out that never arrives
+  // (moving into the agents list) cannot keep a stale `card: true` forever.
   hover(hovered, cx) {
     const p = props();
-    setShared(HOVER_KEY, { ...(shared(HOVER_KEY) ?? {}), card: hovered });
+    const h = shared(HOVER_KEY) ?? {};
+    setShared(HOVER_KEY, { ...h, card: hovered, ...(hovered ? { cardAt: Date.now() } : {}) });
     if (!hovered) cx.timer.after(250, () => {
-      const h = shared(HOVER_KEY) ?? {};
-      if (!h.card && h.row !== p.space) closeOverlay(p.overlay);
+      const now = shared(HOVER_KEY) ?? {};
+      if (!now.card && now.row !== p.space) {
+        closeOverlay(p.overlay);
+        const latest = shared(HOVER_KEY) ?? {};
+        if (latest.overlay === p.overlay) setShared(HOVER_KEY, { row: null, card: false, overlay: null });
+      }
     });
   }
 
