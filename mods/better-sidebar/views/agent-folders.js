@@ -5,6 +5,8 @@
 
 export const FOLDS_KEY = "agents.folder-folds";
 export const GROUP_KEY = "agents.group-folders";
+// Off by default. On, a folder groups by its own name, so `alpha/杂活` and `beta/杂活` are one tag.
+export const NAME_KEY = "agents.group-folder-names";
 
 export const foldKey = (sectionId, path) => `${sectionId}|${path}`;
 
@@ -35,20 +37,37 @@ export function writeFolds(store, folds) {
   }
 }
 
+// The folder a space sits in. By name, only the last segment counts, so the same
+// folder name under different projects is one tag. The full path stays the default.
+export function folderKey(path, byName) {
+  if (!byName || typeof path !== "string") return path;
+  const name = path.split("/").filter(Boolean).pop();
+  return name || path;
+}
+
 // A section's members, in order, as rows: a folder with two or more members becomes one
 // entry at its first (newest) member's place; the rest stay single agents.
-export function folderEntries(members, sectionId, folderPaths, since, folds) {
+// `byName` groups `alpha/杂活` with `beta/杂活`; off, the whole path has to match.
+export function folderEntries(members, sectionId, folderPaths, since, folds, byName = false) {
   const byPath = new Map();
+  const fullPaths = new Map();
   for (const a of members) {
-    const path = folderPaths?.[a.space];
-    if (!path) continue;
-    if (!byPath.has(path)) byPath.set(path, []);
+    const full = folderPaths?.[a.space];
+    if (!full) continue;
+    const path = folderKey(full, byName);
+    if (!byPath.has(path)) {
+      byPath.set(path, []);
+      fullPaths.set(path, []);
+    }
     byPath.get(path).push(a);
+    const paths = fullPaths.get(path);
+    if (!paths.includes(full)) paths.push(full);
   }
   const entries = [];
   const placed = new Set();
   for (const a of members) {
-    const path = folderPaths?.[a.space];
+    const full = folderPaths?.[a.space];
+    const path = full ? folderKey(full, byName) : null;
     const group = path ? byPath.get(path) : null;
     if (!group || group.length < 2) {
       entries.push({ kind: "agent", agent: a, since: since(a) });
@@ -60,6 +79,8 @@ export function folderEntries(members, sectionId, folderPaths, since, folds) {
       kind: "folder",
       key: foldKey(sectionId, path),
       path,
+      paths: fullPaths.get(path),
+      byName: Boolean(byName),
       members: group,
       since: Math.max(...group.map(since)),
       folded: isFolded(folds, sectionId, path),
@@ -87,7 +108,8 @@ function groupPath(group, byId) {
 }
 
 // A folder's color: this computer's folder of that path, else the first other machine's.
-export function folderColor(groups, path) {
+// By name, any folder whose own name is `path` matches, and the first local one wins.
+export function folderColor(groups, path, byName = false) {
   const list = Array.isArray(groups) ? groups : [];
   const byMachine = new Map();
   for (const g of list) {
@@ -95,9 +117,13 @@ export function folderColor(groups, path) {
     if (!byMachine.has(m)) byMachine.set(m, new Map());
     byMachine.get(m).set(g.id, g);
   }
+  const matches = (g) => {
+    const full = groupPath(g, byMachine.get(g.home ?? null));
+    return byName ? full.split("/").filter(Boolean).pop() === path : full === path;
+  };
   let remote = null;
   for (const g of list) {
-    if (!g.color || groupPath(g, byMachine.get(g.home ?? null)) !== path) continue;
+    if (!g.color || !matches(g)) continue;
     if (g.home == null) return g.color;
     remote ??= g.color;
   }
@@ -126,6 +152,12 @@ export function stackedPrograms(members, max = 3) {
   return items;
 }
 
-// The folder row says the path, so its rows go without it.
-export const stripFolder = (name, path) =>
-  path && typeof name === "string" && name.startsWith(`${path}/`) ? name.slice(path.length + 1) : name;
+// The folder row says the path, so its rows go without it. A tag keeps the project
+// prefix: `alpha/杂活/space` under the tag `杂活` reads as `alpha/space`.
+export function stripFolder(name, path, tag = null) {
+  if (typeof name !== "string" || !path || !name.startsWith(`${path}/`)) return name;
+  const space = name.slice(path.length + 1);
+  if (!tag || path === tag) return space;
+  const prefix = path.slice(0, -tag.length).replace(/\/$/, "");
+  return [prefix, space].filter(Boolean).join("/");
+}

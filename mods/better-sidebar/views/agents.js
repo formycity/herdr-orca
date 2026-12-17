@@ -29,6 +29,7 @@ import { agentTrees, applyAdopted } from "./agent-tree.js";
 import { agentTitleContext, agentTooltip, cleanTitle, resolveAgentTitle } from "./agent-title.js";
 import {
   GROUP_KEY,
+  NAME_KEY,
   folderEntries,
   entryAgents,
   folderColor,
@@ -95,8 +96,16 @@ const SORTS = [
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working", 0: "sleep" };
-// Priority sections gather a folder's agents unless the sort menu turned it off.
-const groupsFolders = () => shared(GROUP_KEY) !== false;
+// One folder choice: the full path, the folder's own name, or none. Not both.
+const folderGroupMode = () =>
+  shared(NAME_KEY) === true ? "name" : shared(GROUP_KEY) === false ? "off" : "path";
+const groupsFolders = () => folderGroupMode() !== "off";
+const groupsFolderNames = () => folderGroupMode() === "name";
+
+function setFolderGroup(mode) {
+  setShared(GROUP_KEY, mode !== "off");
+  setShared(NAME_KEY, mode === "name");
+}
 
 // PR-12, INS-4 and PLAT-work, also after a folder such as feature/INS-4: capitals
 // need nothing more, while lower case needs a number so herdr-mods is no prefix.
@@ -353,21 +362,44 @@ export class Agents {
     });
   }
 
+  folderGroupOption(mode, label) {
+    return MenuOption({
+      id: mode === "path" ? "sort-group-folders" : "sort-group-folder-names",
+      label,
+      inset: true,
+      selected: folderGroupMode() === mode,
+      onClick: (cx) => {
+        setShared("agents.sort", "priority");
+        setFolderGroup(folderGroupMode() === mode ? "off" : mode);
+        cx.notify();
+      },
+    });
+  }
+
   sortOptions() {
     const on = sortOf().id;
-    return SORTS.map((s) =>
-      MenuOption({
-        id: `sort-${s.id}`,
-        icon: s.icon,
-        label: s.label,
-        selected: s.id === on,
-        onClick: (cx) => {
-          setShared("agents.sort", s.id);
-          this.sortOpen = false;
-          cx.notify();
-        },
-      }),
-    );
+    const rows = [];
+    for (const s of SORTS) {
+      rows.push(
+        MenuOption({
+          id: `sort-${s.id}`,
+          icon: s.icon,
+          label: s.label,
+          selected: s.id === on,
+          onClick: (cx) => {
+            setShared("agents.sort", s.id);
+            // Priority opens its folder choices. Any other sort is the whole choice.
+            this.sortOpen = s.id === "priority" && on !== "priority";
+            cx.notify();
+          },
+        }),
+      );
+      if (s.id === "priority" && on === "priority") {
+        rows.push(this.folderGroupOption("path", "Group by path"));
+        rows.push(this.folderGroupOption("name", "Group by folder name"));
+      }
+    }
+    return rows;
   }
 
   renderSortMenu(sort) {
@@ -386,21 +418,7 @@ export class Agents {
         iconSize: 14,
         muted: true,
       }),
-      children: [
-        MenuLabel("Sort agents"),
-        ...this.sortOptions(),
-        MenuLabel("Priority"),
-        MenuOption({
-          id: "sort-group-folders",
-          icon: "folder",
-          label: "Group folders",
-          selected: groupsFolders(),
-          onClick: (cx) => {
-            setShared(GROUP_KEY, !groupsFolders());
-            cx.notify();
-          },
-        }),
-      ],
+      children: [MenuLabel("Sort agents"), ...this.sortOptions()],
     });
   }
 
@@ -590,7 +608,14 @@ export class Agents {
     if (byPriority && !collapsed && groupsFolders())
       for (const group of groups)
         if (group.id !== "pinned")
-          group.entries = folderEntries(group.members, group.id, folderPaths, (a) => this.since(a), this.folderFolds);
+          group.entries = folderEntries(
+            group.members,
+            group.id,
+            folderPaths,
+            (a) => this.since(a),
+            this.folderFolds,
+            groupsFolderNames(),
+          );
     // Folder rows pull their members together: the list, and next-agent keys, follow what is drawn.
     const list = groups.flatMap((g) => (g.entries ? entryAgents(g.entries) : g.members));
     const titles = new Map(list.map((a) => [a.address, resolveAgentTitle(a, titleContext(a))]));
@@ -606,6 +631,7 @@ export class Agents {
       spaceName,
       details: agentDetails(list, titles, titleContext, spaceName),
       groups,
+      folderPaths,
       folderGroups: shared("better-sidebar.groups")?.groups,
     };
   }
@@ -702,9 +728,9 @@ export class Agents {
     for (const [index, group] of view.groups.entries()) {
       rows.push({ height: SIZE.group + (index > 0 ? 4 : 0), draw: () => this.groupHeader(group, index, view, t) });
       if (this.folded.has(group.id)) continue;
-      const agentRows = (agent, folder) => {
+      const agentRows = (agent, folder, tag = null) => {
         const subs = view.tree(agent.address);
-        rows.push({ height: 30, draw: () => this.agentRow(agent, subs, view, t, folder) });
+        rows.push({ height: 30, draw: () => this.agentRow(agent, subs, view, t, folder, tag) });
         if (this.folded.has(agent.address)) return;
         for (const sub of subs)
           rows.push({ height: 26, draw: () => this.subRow(t, sub, view.shown, view.byPriority, Boolean(folder)) });
@@ -720,7 +746,8 @@ export class Agents {
         }
         rows.push({ height: 30, draw: () => this.folderRow(entry, group, view, t) });
         if (entry.folded) continue;
-        for (const agent of entry.members) agentRows(agent, entry.path);
+        for (const agent of entry.members)
+          agentRows(agent, entry.byName ? (view.folderPaths?.[agent.space] ?? entry.path) : entry.path, entry.byName ? entry.path : null);
       }
     }
     return rows;
@@ -799,7 +826,7 @@ export class Agents {
   }
 
   folderRow(entry, group, view, t) {
-    const dotColor = resolveFolderColor(folderColor(view.folderGroups, entry.path), t);
+    const dotColor = resolveFolderColor(folderColor(view.folderGroups, entry.path, entry.byName), t);
     const holdsFocus = entry.folded && entry.members.some(
       (a) => a.focused || (view.shown && view.tree(a.address).some((s) => s.t.address === view.shown)),
     );
@@ -817,7 +844,7 @@ export class Agents {
       .cursor_pointer()
       .when(holdsFocus, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
-      .tooltip(entry.path)
+      .tooltip(entry.byName && entry.paths?.length ? entry.paths.join("\n") : entry.path)
       .on_click((_e, cx) => this.toggleFolderFold(entry, cx))
       .child(this.folderIcons(entry.members, holdsFocus ? t.selected : t.chrome, t))
       .child(
@@ -853,7 +880,7 @@ export class Agents {
       .child(this.status(t, { status }, true));
   }
 
-  agentRow(a, subs, view, t, folder = null) {
+  agentRow(a, subs, view, t, folder = null, tag = null) {
     const pic = icon(a.program, 16, t.foreground);
     const hovered = this.hovered === a.address;
     const when = this.since(a);
@@ -879,7 +906,7 @@ export class Agents {
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
-      .child(this.agentName(a, view, t, folder, this.displayStatus(a)))
+      .child(this.agentName(a, view, t, folder, this.displayStatus(a), tag))
       .when(Boolean(machine), (el) =>
         el.child(div().text_size(TEXT.badge).text_color(t.dim).child(machine)),
       )
@@ -912,12 +939,12 @@ export class Agents {
 
   // Under a space header the space goes without saying; an automatic tab number
   // says nothing. Without one above (priority, pinned) the row names its space.
-  agentName(a, view, t, folder = null, shown = a.status) {
+  agentName(a, view, t, folder = null, shown = a.status, tag = null) {
     const more = view.details.get(a.address);
     const fallback = a.program?.name || (view.titleContext(a).tabName ?? a.tab_name) || "";
     const namesSpace = view.sort.id !== "grouped" || this.pins.includes(a.address);
     const name = namesSpace
-      ? stripFolder(view.spaceName(a, a.space_name || more || fallback), folder)
+      ? stripFolder(view.spaceName(a, a.space_name || more || fallback), folder, tag)
       : (more ?? fallback);
     const color = a.focused ? t.foreground : shown === "sleep" ? t.dim : shown === "idle" ? t.muted : t.foreground;
     return h_flex()

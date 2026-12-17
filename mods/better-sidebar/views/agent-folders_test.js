@@ -9,6 +9,7 @@ import {
   readFolds,
   stripFolder,
   entryAgents,
+  folderKey,
 } from "./agent-folders.js";
 
 function equal(actual, expected) {
@@ -36,6 +37,32 @@ Deno.test("two or more in a folder gather; one alone and unfiled agents stay fla
   const entries = folderEntries(list, "sec-1", paths, since({}), {});
   equal(shape(entries), [["work", ["a", "c"], true], "b", "d", "e"]);
   equal(entries[0].key, "sec-1|work");
+});
+
+Deno.test("by folder name, the same name under different projects is one tag", () => {
+  const tagged = {
+    a: "alpha/杂活",
+    b: "beta/杂活",
+    c: "alpha/其他",
+    d: "杂活",
+    e: "beta/feat/杂活",
+  };
+  const list = ["a", "b", "c", "d", "e"].map((address) => ({ address, space: address }));
+  const entries = folderEntries(list, "sec-1", tagged, since({}), {}, true);
+  equal(shape(entries), [["杂活", ["a", "b", "d", "e"], true], "c"]);
+  equal(entries[0].paths, ["alpha/杂活", "beta/杂活", "杂活", "beta/feat/杂活"]);
+  equal(entries[0].byName, true);
+  equal(entries[0].key, "sec-1|杂活");
+  equal(folderKey("beta/feat/杂活", true), "杂活");
+  equal(folderKey("work/api", false), "work/api");
+});
+
+Deno.test("by folder name, one agent in that name stays flat", () => {
+  const list = [
+    { address: "a", space: "s1" },
+    { address: "e", space: "s4" },
+  ];
+  equal(shape(folderEntries(list, "sec-1", paths, since({}), {}, true)), ["a", "e"]);
 });
 
 Deno.test("same folder name across machines merges into one group", () => {
@@ -93,10 +120,14 @@ Deno.test("folder color: this computer first, then a remote, then none", () => {
     { id: "q", name: "home", color: "ansi6", home: "elo", parent: null },
     { id: "k", name: "api", color: "ansi2", home: null, parent: "l" },
     { id: "n", name: "bare", color: null, home: null, parent: null },
+    { id: "z", name: "杂活", color: "ansi5", home: null, parent: "l" },
+    { id: "zr", name: "杂活", color: "ansi1", home: "elo", parent: null },
   ];
   equal(folderColor(groups, "work"), "ansi4");
   equal(folderColor(groups, "home"), "ansi6");
   equal(folderColor(groups, "work/api"), "ansi2");
+  equal(folderColor(groups, "杂活", true), "ansi5");
+  equal(folderColor(groups, "api", true), "ansi2");
   equal(folderColor(groups, "bare"), null);
   equal(folderColor(groups, "missing"), null);
   equal(folderColor(undefined, "work"), null);
@@ -120,6 +151,13 @@ Deno.test("rows inside a folder drop its path", () => {
   equal(stripFolder("work/api/x", "work/api"), "x");
   equal(stripFolder("workbench", "work"), "workbench");
   equal(stripFolder("work", "work"), "work");
+});
+
+Deno.test("a folder-name tag keeps the project prefix and drops the shared name", () => {
+  equal(stripFolder("alpha/杂活/my-space", "alpha/杂活", "杂活"), "alpha/my-space");
+  equal(stripFolder("beta/feat/杂活/s", "beta/feat/杂活", "杂活"), "beta/feat/s");
+  equal(stripFolder("杂活/my-space", "杂活", "杂活"), "my-space");
+  equal(stripFolder("work/api/x", "work/api", null), "x");
 });
 
 Deno.test("the icon stack takes up to three distinct programs in newest-first order", () => {

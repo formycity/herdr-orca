@@ -74,8 +74,12 @@ Modified files:
   The dot color comes from this computer's folder, else another machine's. Needs you starts open, Done,
   Working and Idle start folded; a person's folds are kept in `localStorage` (`agents.folder-folds`).
   Rows inside a folder are indented and drop the folder path. A folded row holding the focused agent
-  is highlighted. Pinned and the rail are not grouped. The sort menu's "Group folders" switch
-  (`shared("agents.group-folders")`, on by default) goes back to flat rows. Agent order follows the drawn rows.
+  is highlighted. Pinned and the rail are not grouped. With Priority selected, the sort menu
+  indents "Group by path" and "Group by folder name" under it, without their own icons: the full path
+  (`shared("agents.group-folders")`, the default), the folder's own name
+  (`shared("agents.group-folder-names")`, so the same name under different projects is one tag
+  and a row keeps its project prefix), or neither. Picking one clears the other and stays on
+  Priority; picking it again goes back to flat rows. Other sorts hide them. Agent order follows the drawn rows.
 - `git/pr-status.js`: finds each checkout's issue (git-config link, PR closing references,
   "Closes #N", or a branch number checked against GitHub) and carries it with the PRs.
 - `mod.json`: settings for this layout, including `agents.sleep_after` (default `24h`).

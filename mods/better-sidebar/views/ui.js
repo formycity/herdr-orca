@@ -139,23 +139,25 @@ export function MenuLabel(text) {
     .child(text);
 }
 
-export function MenuOption({ id, icon, label, selected, onClick }) {
+export function MenuOption({ id, icon, label, selected, onClick, inset = false }) {
   const t = theme();
   return h_flex()
     .id(id)
     .h(SIZE.menu)
     .flex_none()
-    .px(8)
-    .gap(9)
+    .pl(inset ? 31 : 8)
+    .pr(8)
+    .gap(inset ? 0 : 9)
     .items_center()
     .rounded(RADIUS.row)
     .cursor_pointer()
     .text_size(TEXT.menu)
+    .text_color(inset && !selected ? t.muted : t.foreground)
     .role("menu_item_radio")
     .aria_selected(Boolean(selected))
-    .hover((s) => s.bg(t.hover))
+    .hover((s) => s.bg(t.hover).text_color(t.foreground))
     .on_click((_e, cx) => onClick(cx))
-    .child(Icon(icon, 14).text_color(t.muted))
-    .child(div().flex_1().child(label))
-    .when(selected, (el) => el.child(Icon("check", 14)));
+    .when(Boolean(icon), (el) => el.child(Icon(icon, 14).text_color(t.muted)))
+    .child(div().flex_1().min_w(0).truncate().child(label))
+    .when(selected, (el) => el.child(Icon("check", 14).flex_none().text_color(t.foreground)));
 }
