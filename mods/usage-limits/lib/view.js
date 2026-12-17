@@ -1,5 +1,5 @@
 // What the bar and its hover card show, as plain data. Pure: no Herdr imports.
-import { timeLeft, level, pace, ago } from "./format.js";
+import { timeLeft, resetIn, level, pace, ago } from "./format.js";
 import { isShown } from "./prefs.js";
 import { spendBarWidth } from "./spend.js";
 import { PROVIDERS } from "../providers/index.js";
@@ -13,6 +13,7 @@ export function segmentView(w, now, showResetTime = false, remaining = false) {
     return { id: w.id, short: w.short, text: "—", brief: "—", compact: "—", level: "ok", fill: 0, tick: null, expired: true };
   }
   const lv = level(w.percent);
+  const countdown = w.resetsAt != null ? resetIn(w.resetsAt - now) : "";
   const left = w.resetsAt != null ? ` · ${timeLeft(w.resetsAt - now)}` : "";
   const shown = remaining ? 100 - w.percent : w.percent;
   const elapsed = pace(w, now)?.elapsed ?? null;
@@ -22,8 +23,9 @@ export function segmentView(w, now, showResetTime = false, remaining = false) {
     short: w.short,
     text: showResetTime ? `${shown}%${left}` : brief,
     brief,
+    // Bottom bar: 84%(4h), the same compact unit the agy status line uses.
     compact: ["5h", "wk"].includes(w.short)
-      ? `${shown}%${w.resetsAt != null ? ` ${timeLeft(w.resetsAt - now)}` : ""}`
+      ? `${shown}%${countdown ? `(${countdown})` : ""}`
       : `${shown}% ${w.short}`,
     level: lv,
     fill: Math.min(1, Math.max(0, shown / 100)),

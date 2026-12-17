@@ -15,6 +15,16 @@ export function timeLeft(sec) {
   return `${m}m`;
 }
 
+// Status-bar countdown, same rounding as the agy status line: one unit.
+// From 2d, nearest day; from 1h, nearest hour; otherwise whole minutes.
+export function resetIn(sec) {
+  const s = Math.max(0, Math.floor(Number(sec)));
+  if (s >= 172800) return `${Math.floor((s + 43200) / 86400)}d`;
+  if (s >= 3600) return `${Math.floor((s + 1800) / 3600)}h`;
+  if (s >= 60) return `${Math.floor(s / 60)}m`;
+  return "<1m";
+}
+
 export function tokens(n) {
   if (n < 1000) return String(n);
   if (n < 999500) return `${Math.round(n / 1000)}k`;

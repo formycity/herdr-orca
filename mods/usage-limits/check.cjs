@@ -71,18 +71,18 @@ const { pathToFileURL } = require("node:url");
   assert.equal(bar.groups[0].icon, "icons/antigravity.svg");
   assert.deepEqual(
     bar.groups[0].segments.map((s) => s.compact),
-    ["84% 4h 28m", "48% 5d 21h"],
+    ["84%(4h)", "48%(6d)"],
   );
 
   // Opting a 3P window back in via Settings shows it on the bar; toggling again hides it.
   const optedIn = toggleWindow(prefs, "agy", "3p-5h", false);
   assert.deepEqual(
     barModel(states, optedIn, now, [agyMod.default]).groups[0].segments.map((s) => s.compact),
-    ["84% 4h 28m", "48% 5d 21h", "75% 3P 5h"],
+    ["84%(4h)", "48%(6d)", "75% 3P 5h"],
   );
   assert.deepEqual(
     barModel(states, toggleWindow(optedIn, "agy", "3p-5h", false), now, [agyMod.default]).groups[0].segments.map((s) => s.compact),
-    ["84% 4h 28m", "48% 5d 21h"],
+    ["84%(4h)", "48%(6d)"],
   );
 
   const card = cardModel(states, now, [agyMod.default], true);
@@ -203,8 +203,8 @@ const { pathToFileURL } = require("node:url");
     [null, "elo", "vps"],
   );
   // elo hides 3P on bar by default; vps opted 3P into its own shared visibility.
-  assert.deepEqual(multiBar.machines[1].groups[0].segments.map((s) => s.compact), ["60% 3h 0m"]);
-  assert.deepEqual(multiBar.machines[2].groups[0].segments.map((s) => s.compact), ["60% 3h 0m", "90% 3P 5h"]);
+  assert.deepEqual(multiBar.machines[1].groups[0].segments.map((s) => s.compact), ["60%(3h)"]);
+  assert.deepEqual(multiBar.machines[2].groups[0].segments.map((s) => s.compact), ["60%(3h)", "90% 3P 5h"]);
 
   // Viewer hiding a remote machine hides it from bar only, keeping hover card complete.
   const hideElo = toggleMachine(prefs, "elo");
