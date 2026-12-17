@@ -2,6 +2,7 @@ import {
   folderEntries,
   folderColor,
   resolveFolderColor,
+  folderTint,
   stackedPrograms,
   defaultFolded,
   isFolded,
@@ -144,6 +145,14 @@ Deno.test("folder icon color resolves theme tokens and hex, with a muted fallbac
   equal(resolveFolderColor("unknown", theme), theme.muted);
   equal(resolveFolderColor("#12345", theme), theme.muted);
   equal(resolveFolderColor(null, theme), theme.muted);
+});
+
+Deno.test("a folder tint is one soft block, and a missing color stays plain", () => {
+  equal(folderTint("#3366cc"), "#3366cc33");
+  equal(folderTint("#abc"), "#aabbcc33");
+  equal(folderTint("#abcdef80"), "#abcdef33");
+  equal(folderTint("#12345"), null);
+  equal(folderTint(null), null);
 });
 
 Deno.test("rows inside a folder drop its path", () => {

@@ -69,9 +69,10 @@ Modified files:
   Agent space names and space group headings include their nested folder paths.
 - `views/agents.js` and `views/agent-folders.js`: in Priority, two or more agents of one folder in the
   same section gather under a clickable row aligned with agent rows. It shows stacked program icons,
-  the path with an optional color dot, a count with an expand chevron, the newest change, and the
-  section's state in both fold states. Folders with the same path on different machines share one row.
-  The dot color comes from this computer's folder, else another machine's. Needs you starts open, Done,
+  the merged path as one tinted block in the folder's color (plain text when it has none), a count
+  with an expand chevron, the newest change, and the section's state in both fold states. Folders
+  with the same path on different machines share one row. The block color comes from this computer's
+  folder, else another machine's. Needs you starts open, Done,
   Working and Idle start folded; a person's folds are kept in `localStorage` (`agents.folder-folds`).
   Rows inside a folder are indented and drop the folder path. A folded row holding the focused agent
   is highlighted. Pinned and the rail are not grouped. With Priority selected, the sort menu

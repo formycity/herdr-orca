@@ -34,6 +34,7 @@ import {
   entryAgents,
   folderColor,
   resolveFolderColor,
+  folderTint,
   stackedPrograms,
   readFolds,
   writeFolds,
@@ -826,7 +827,8 @@ export class Agents {
   }
 
   folderRow(entry, group, view, t) {
-    const dotColor = resolveFolderColor(folderColor(view.folderGroups, entry.path, entry.byName), t);
+    const color = resolveFolderColor(folderColor(view.folderGroups, entry.path, entry.byName), t);
+    const tint = color === t.muted ? null : folderTint(color);
     const holdsFocus = entry.folded && entry.members.some(
       (a) => a.focused || (view.shown && view.tree(a.address).some((s) => s.t.address === view.shown)),
     );
@@ -852,10 +854,17 @@ export class Agents {
           .min_w(0)
           .gap(5)
           .items_center()
-          .when(dotColor !== t.muted, (el) =>
-            el.child(div().size(6).rounded_full().flex_none().bg(dotColor)),
+          .child(
+            div()
+              .min_w(0)
+              .px(tint ? 6 : 0)
+              .py(tint ? 1 : 0)
+              .rounded(4)
+              .when(Boolean(tint), (el) => el.bg(tint))
+              .truncate()
+              .text_color(tint ? color : nameColor)
+              .child(entry.path),
           )
-          .child(div().min_w(0).truncate().text_color(nameColor).child(entry.path))
           .child(
             h_flex()
               .flex_none()

@@ -138,6 +138,16 @@ export function resolveFolderColor(color, theme) {
     : theme.muted;
 }
 
+// A soft block for the merged folder name. Null unless the color is a real hex.
+export function folderTint(hex) {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(hex ?? "");
+  if (!match) return null;
+  let h = match[1];
+  if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+  if (h.length === 8) h = h.slice(0, 6);
+  return `#${h}33`;
+}
+
 export function stackedPrograms(members, max = 3) {
   const items = [];
   const seen = new Set();
