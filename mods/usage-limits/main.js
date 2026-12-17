@@ -1,6 +1,7 @@
 // Usage limits: every Claude Code / Codex / Antigravity limit window in the status bar, and one
-// panel on hover: the details, and behind ⚙ the checkboxes to choose what shows. Today's API
-// spend (local magpie only) sits in the same per-machine section.
+// panel when the pointer rests on the Remaining / Used word: the details, and behind ⚙ the
+// checkboxes to choose what shows. The percentages, session numbers and today's API spend
+// do not open it. Spend (local magpie only) is read-only on other machines.
 //
 // Each machine runs its own local CLIs (helpers/*.sh) and publishes its visible subscriptions,
 // and today's API spend when that switch is on, to data/usage-limits.json. Other connected
@@ -396,38 +397,44 @@ export default class UsageLimits extends View {
       .when(left, (e) => e.justify_start()).when(!left, (e) => e.justify_end())
       .bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .on_size_change((size, cx) => { this.width = size.width; cx.notify(); });
-    // Only the limits themselves open the panel, not the empty rest of the block.
-    // "Used" / "Remaining" describes subscription windows. Hide it when every
-    // shown machine is spend-only; the empty gauge keeps the old label.
+    // The full panel opens only on the Remaining / Used word. The percentages,
+    // session numbers and spend already say enough and do not open it.
+    // Hide the word when every shown machine is spend-only; the empty gauge keeps it.
     const showLimitLabel = bar.empty || bar.machines.some((m) => m.groups.length > 0);
-    const content = h_flex().id("ul-content").gap(14).items_center().flex_none().on_hover((on, cx) => this.hover(on, cx))
-      .when(showLimitLabel, (e) => e.child(div().flex_none().text_color(t.dim).child(prefs.showRemaining ? "Remaining" : "Used")));
+    const label = div().id("ul-remaining").flex_none().px(4).py(2).rounded(4).text_color(t.dim)
+      .hover((s) => s.bg(t.hover))
+      .on_hover((on, cx) => this.hover(on, cx))
+      .child(prefs.showRemaining ? "Remaining" : "Used");
     const showBars = prefs.showBars && compactBarWidth(bar, numbersWidth, true) <= this.width - 70;
+    const metrics = h_flex().id("ul-metrics").gap(14).items_center().flex_none();
     if (numbers.length) {
-      content.child(h_flex().gap(10).items_center().flex_none()
+      metrics.child(h_flex().id("ul-session").gap(10).items_center().flex_none()
         .children(numbers.map((n) => div().whitespace_nowrap().text_color(textColor(n.level, n.text, t)).child(n.text))));
-      if (!bar.empty) content.child(div().w(1).h(14).bg(t.border).flex_none());
     }
     if (bar.empty) {
-      content.child(div().id("ul-empty").child(svg(`mods/${MOD}/icons/gauge.svg`).size(14)));
+      metrics.child(div().id("ul-empty").child(svg(`mods/${MOD}/icons/gauge.svg`).size(14)));
     } else {
       const showMachineLabels = bar.machines.length > 1 || bar.machines[0].remote;
       bar.machines.forEach((m, i) => {
-        if (i > 0) content.child(div().w(1).h(14).bg(t.border).flex_none());
+        if (i > 0 || numbers.length) metrics.child(div().w(1).h(14).bg(t.border).flex_none());
         const section = h_flex().id(`ul-m-${m.id ?? "local"}`).gap(12).items_center().flex_none();
         if (showMachineLabels) section.child(this.machineTag(m, t));
         m.groups.forEach((g) => section.child(this.compactGroup(g, showBars, t, m.id ?? "local")));
         if (m.spend) section.child(this.spendTag(m.spend, t, m.id ?? "local"));
-        content.child(section);
+        metrics.child(section);
       });
     }
     const panel = machineCardModels(st, active, now(), undefined, prefs.showRemaining, this.spend, prefs);
     // With no CLI installed there are no limits to show, so settings are all there is.
     const body = this.panel === "settings" || panel.empty ? this.settings(!panel.empty, cx, t) : this.limits(panel, t);
     const cooling = this.cooling();
-    return root.child(HoverCard.new("ul-panel").anchor(left ? "bottom_left" : "bottom_right").open_delay(PANEL_OPEN_DELAY).close_delay(PANEL_CLOSE_DELAY)
-      .trigger(content)
-      .content(body))
+    let row = root;
+    if (showLimitLabel) {
+      row = row.child(HoverCard.new("ul-panel").anchor(left ? "bottom_left" : "bottom_right").open_delay(PANEL_OPEN_DELAY).close_delay(PANEL_CLOSE_DELAY)
+        .trigger(label)
+        .content(body));
+    }
+    return row.child(metrics)
       .child(this.iconButton("ul-bar-refresh", "refresh", cooling ? "Refreshing…" : "Refresh now", !cooling, (cx) => this.refresh(cx), t));
   }
 
