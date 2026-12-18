@@ -34,7 +34,7 @@ import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge } from "./ui.js";
 import { HOVER_KEY, LIVE_KEY, PORTS_KEY } from "./card.js";
 import { noteOf, openNote } from "./notes.js";
-import { SpaceAgents, inlineAgents, setInlineAgents } from "./space-agents.js";
+import { SpaceAgents, inlineAgents, toggleAgents } from "./space-agents.js";
 import { ORDER_KEY } from "./space-nav.js";
 import { groupTint, readGroups, groupsOn, isFolded, setFold, toggleFold, fileUnder, newGroupWith, openNameDialog, openProjectPicker, openGroupMenu, decorateFolderHeader } from "./groups.js";
 import { attachFolderWorker, readMachines, refreshMachine, reloadMachine, migrateShared, unitMachineOf, dueRetries, retryWrite, reapStaleOps } from "./folders.js";
@@ -1582,7 +1582,7 @@ export class Spaces {
       .when(!on, (el) => el.text_color(t.dim))
       .tooltip(on ? "Agents show in spaces · click for the Agents panel" : "Show agents in spaces")
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(() => setInlineAgents(!on, findNode(layout(), "agents")))
+      .on_click(toggleAgents)
       .child(Icon("bot", 13))
       .child("Agents");
   }

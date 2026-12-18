@@ -1,5 +1,10 @@
 # Changes in this copy
 
+- `views/space-agents.js`, `views/footer.js`, `views/spaces.js`, and `views/panel-toggle.js`:
+  route the Agents button and shortcut through one mutual-exclusion switch that repairs stale panel/inline state.
+- `keys.json`: bind Orca `ctrl-1` and `ctrl-4` to `better-sidebar.toggle-agents`.
+- `views/space-agents_test.js`: cover normal switching, stale-state repair, and layouts without an Agents panel.
+
 This mod is Better Sidebar 3.0.0 from [munza/herdr-mods](https://github.com/munza/herdr-mods)
 (Apache-2.0, see `licenses/` and `THIRD_PARTY.md` at the repository root), modified for the Orca layout.
 

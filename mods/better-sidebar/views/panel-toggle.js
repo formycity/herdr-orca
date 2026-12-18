@@ -5,6 +5,7 @@ import { theme, run, props, layout, nextCommand, checking } from "herdr";
 import { findNode } from "./find-node.js";
 import { IconButton } from "./ui.js";
 import { stepSpace, stepAgent } from "./space-nav.js";
+import { toggleAgents } from "./space-agents.js";
 
 export class PanelToggle {
   init(_props, cx) {
@@ -14,6 +15,7 @@ export class PanelToggle {
       for (;;) {
         const c = await nextCommand();
         if (c === "toggle-panel") this.toggle();
+        else if (c === "toggle-agents") toggleAgents();
         else if (c === "next-space") stepSpace(1);
         else if (c === "prev-space") stepSpace(-1);
         else if (c === "next-agent") stepAgent(1);
