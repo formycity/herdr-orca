@@ -2,7 +2,9 @@
 // sub-agents nested below on tree lines. Shares its look with views/agents.js.
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, terminals, focused, spaces, run, shared, setShared } from "herdr";
+import { agents, terminals, focused, spaces, run, shared, setShared, layout } from "herdr";
+import { findNode } from "./find-node.js";
+import { nextInlineAgents } from "./toggle-agents.js";
 import { TEXT, Icon } from "./ui.js";
 import { kidStatus, duration, icon, statusMark, agentTreeForRender } from "./agents.js";
 import { derivedStatus, mostUrgent, idleSinceMs, DEFAULT_SLEEP_AFTER_MS } from "./agent-sleep.js";
@@ -280,6 +282,15 @@ export function setInlineAgents(on, layoutNode) {
   setShared(INLINE_KEY, on);
   if (layoutNode) run(on ? "layout.hide" : "layout.show", { id: layoutNode.id });
 }
+
+// One switch for the Agents panel and inline agents. The panel's actual visibility
+// is authoritative, which also repairs states left out of sync by older controls.
+export function toggleAgents() {
+  const node = findNode(layout(), "agents");
+  const on = nextInlineAgents(node, inlineAgents());
+  setInlineAgents(on, node);
+}
+
 
 // Spaces' ids, for counting everything (the footer).
 export const allSpaceIds = () => spaces().map((s) => s.id);

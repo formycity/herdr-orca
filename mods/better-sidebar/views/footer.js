@@ -5,7 +5,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { theme, run, updates, layout } from "herdr";
 import { IconButton } from "./ui.js";
 import { findNode } from "./find-node.js";
-import { inlineAgents, readAgents, tally, allSpaceIds } from "./space-agents.js";
+import { inlineAgents, readAgents, tally, allSpaceIds, toggleAgents } from "./space-agents.js";
 import { kidStatus } from "./agents.js";
 
 export class Footer {
@@ -30,7 +30,7 @@ export class Footer {
           label: agents.hidden ? "Show agents" : "Hide agents",
           iconSize: 14,
           muted: true,
-          onClick: () => run("layout.toggle", { id: agents.id }),
+          onClick: toggleAgents,
         }))))
       .child(row("machine", "plus", "Add machine", true, () => run("mod.open", { name: "machine-add" })));
   }
