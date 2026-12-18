@@ -63,6 +63,7 @@ function items(p, git) {
       const parent = term?.parent && all.find((t) => t.address === term.parent);
       const allPanes = panes();
       const targetPane = allPanes.find((x) => x.pane === tg.pane);
+      const termAddr = targetPane?.terminal ?? tg.terminal ?? "";
       const canDetach = Boolean(targetPane?.terminal) && allPanes.filter((x) => x.tab === targetPane.tab).length > 1;
       const canMove = moveTargets(term).length > 0;
       // Once they go to the program, Shift+right-click still opens this menu.
@@ -72,6 +73,7 @@ function items(p, git) {
         ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
         ...(canDetach ? [["Move to new tab", `my-tabs.detach-pane:${tg.pane}`, {}]] : []),
         ...(canMove ? [["Move under…", "move-under", { terminal: term.address }]] : []),
+        ...(termAddr ? [["Copy terminal ID", "copy-terminal-id", { terminal: termAddr }]] : []),
         ["Zoom", "pane.zoom", { pane: tg.pane }],
         ...(term
           ? [
@@ -85,12 +87,17 @@ function items(p, git) {
       ];
     }
     case "tab":
+      {
+      const list = panes().filter((x) => x.tab === tg.id && x.terminal);
+      const focusedPane = list.find((x) => x.focused) ?? list.find((x) => x.pane === focusedNow()?.pane) ?? list[0];
       return [
+        ...(focusedPane ? [["Copy terminal ID", "copy-terminal-id", { terminal: focusedPane.terminal }]] : []),
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
         // my-tabs checks it: the last tab of a worktree space removes the worktree instead.
         ["Close", `my-tabs.close-tab:${tg.id}`, {}],
       ];
+      }
     case "move-under": {
       const term = terminals().find((t) => t.address === tg.terminal);
       const targets = moveTargets(term);
@@ -129,6 +136,7 @@ const closes = (it) => it[0].startsWith("Close");
 
 function menuIcon(it) {
   const command = it[1];
+  if (command === "copy-terminal-id") return "mods/better-sidebar/icons/copy.svg";
   if (command === "hibernate") return `mods/hibernate/${it[2].action === "wake" ? "sun" : "moon"}.svg`;
   if (command === "move-under" || command === "adopt") return "mods/workspace-chrome/terminal.svg";
   if (command.startsWith("my-tabs.detach-pane")) return "mods/my-pane/pop-out.svg";
@@ -169,6 +177,11 @@ export default class Menu extends View {
     else if (it[1] === "worktree" && it[2].action === "remove") openOverlay({ mod: "my-worktree", kind: "dialog", width: 460, height: 350, props: it[2] });
     // New and open use the Create worktree dialog (new-worktree); open starts on its Branch tab.
     else if (it[1] === "worktree") openOverlay({ mod: "new-worktree", kind: "dialog", width: 560, height: 780, props: { space: it[2].space, ...(it[2].action === "open" ? { mode: "branch" } : {}) } });
+    else if (it[1] === "copy-terminal-id") {
+      const address = String(it[2].terminal ?? "");
+      // Match the sidebar's local clipboard write and keep the address out of shell syntax.
+      exec("sh", ["-c", 'printf %s "$1" | pbcopy', "copy", address]).catch(() => null);
+    }
     else if (it[1] === "move-folder") {
       const s = spaces().find((x) => x.id === it[2].space);
       const key = shared("better-sidebar.space-parents")?.[it[2].space]?.key ?? `space:${it[2].space}`;
