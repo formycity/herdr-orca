@@ -1,5 +1,9 @@
 # Changes in this copy
 
+- `main.js` and `views/sidebar-tabs.js`: Spaces and Agents now share one full-height sidebar slot under persistent Workspaces / Agents tabs. Both view instances stay alive across switches; the Agents tab shows a blocked-agent count, and `toggle-agents` switches tabs. The previous inline Agents switch and footer panel toggle are removed; inline agents remain enabled in Workspaces.
+- `layouts/orca.json`: removed the separate, hidden `agents` block and made `sidebar-lists` a single full-height block. Deploy this layout change together with the mod so the old split is removed.
+- `views/sidebar-tabs_test.js`: covers the default, switching, invalid stored values and blocked count.
+
 - `views/space-agents.js`, `views/footer.js`, `views/spaces.js`, and `views/panel-toggle.js`:
   route the Agents button and shortcut through one mutual-exclusion switch that repairs stale panel/inline state.
 - `keys.json`: bind Orca `ctrl-1` and `ctrl-4` to `better-sidebar.toggle-agents`.

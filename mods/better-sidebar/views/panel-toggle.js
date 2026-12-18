@@ -1,11 +1,11 @@
 // The button that hides and shows the right panel, in its own small block beside
 // the tab bar, and the key command that does the same.
 import { h_flex } from "gpui-base";
-import { theme, run, props, layout, nextCommand, checking } from "herdr";
+import { theme, run, props, layout, nextCommand, checking, shared, setShared } from "herdr";
 import { findNode } from "./find-node.js";
 import { IconButton } from "./ui.js";
 import { stepSpace, stepAgent } from "./space-nav.js";
-import { toggleAgents } from "./space-agents.js";
+import { TAB_KEY, normalizeTab, nextTab } from "./sidebar-tabs.js";
 
 export class PanelToggle {
   init(_props, cx) {
@@ -15,7 +15,11 @@ export class PanelToggle {
       for (;;) {
         const c = await nextCommand();
         if (c === "toggle-panel") this.toggle();
-        else if (c === "toggle-agents") toggleAgents();
+        else if (c === "toggle-agents") {
+          setShared(TAB_KEY, nextTab(shared(TAB_KEY)));
+          const old = findNode(layout(), "agents");
+          if (old && !old.hidden) run("layout.hide", { id: old.id });
+        }
         else if (c === "next-space") stepSpace(1);
         else if (c === "prev-space") stepSpace(-1);
         else if (c === "next-agent") stepAgent(1);

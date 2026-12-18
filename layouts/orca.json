@@ -33,35 +33,14 @@
             },
             {
               "id": "sidebar-lists",
-              "type": "column",
-              "children": [
-                {
-                  "id": "spaces",
-                  "type": "block",
-                  "content": {
-                    "mod": "better-sidebar"
-                  },
-                  "size": {
-                    "weight": 1
-                  },
-                  "min": 90
-                },
-                {
-                  "id": "agents",
-                  "type": "block",
-                  "content": {
-                    "mod": "better-sidebar",
-                    "props": {
-                      "view": "agents"
-                    }
-                  },
-                  "size": {
-                    "weight": 1
-                  },
-                  "min": 90,
-                  "hidden": true
-                }
-              ]
+              "type": "block",
+              "size": {
+                "weight": 1
+              },
+              "min": 90,
+              "content": {
+                "mod": "better-sidebar"
+              }
             },
             {
               "id": "sidebar-footer",

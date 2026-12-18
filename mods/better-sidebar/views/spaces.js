@@ -34,7 +34,7 @@ import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge } from "./ui.js";
 import { HOVER_KEY, LIVE_KEY, PORTS_KEY } from "./card.js";
 import { noteOf, openNote } from "./notes.js";
-import { SpaceAgents, inlineAgents, toggleAgents } from "./space-agents.js";
+import { SpaceAgents } from "./space-agents.js";
 import { ORDER_KEY } from "./space-nav.js";
 import { groupTint, readGroups, groupsOn, isFolded, setFold, toggleFold, fileUnder, newGroupWith, openNameDialog, openProjectPicker, openGroupMenu, decorateFolderHeader } from "./groups.js";
 import { attachFolderWorker, readMachines, refreshMachine, reloadMachine, migrateShared, unitMachineOf, dueRetries, retryWrite, reapStaleOps } from "./folders.js";
@@ -1565,28 +1565,6 @@ export class Spaces {
     cx.notify();
   }
 
-  // The header's switch between agents in spaces and the Agents panel.
-  agentsSwitch(t) {
-    const on = this.frame.inline;
-    return h_flex()
-      .id("inline-agents")
-      .h(26)
-      .px(7)
-      .gap(5)
-      .flex_none()
-      .items_center()
-      .rounded(6)
-      .text_size(TEXT.caption)
-      .cursor_pointer()
-      .when(on, (el) => el.bg(t.hover).text_color(t.foreground))
-      .when(!on, (el) => el.text_color(t.dim))
-      .tooltip(on ? "Agents show in spaces · click for the Agents panel" : "Show agents in spaces")
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click(toggleAgents)
-      .child(Icon("bot", 13))
-      .child("Agents");
-  }
-
   // ── Expanded/compact rows and sidebar rendering ──────────────────────────
 
   row({ w, i, g, tree }, t) {
@@ -1974,7 +1952,7 @@ export class Spaces {
     this.frame = {
       spaceList, groups, machineList: machines(), checkouts: indexCheckouts(spaceList, paneList).bySpace,
       settings: shared("projects.settings") ?? {}, sleeping: shared("hibernate.sleeping") ?? {}, ports: shared("live-ports") ?? {},
-      inline: inlineAgents(), colors: shared("space.colors") ?? {},
+      inline: true, colors: shared("space.colors") ?? {},
     };
     try {
       return this.renderFrame(spaceList, groups);
@@ -2042,8 +2020,6 @@ export class Spaces {
             h_flex()
               .gap(2)
               .items_center()
-              // The Agents panel toggle lives in the footer, beside Settings.
-              .when(!collapsed, (el) => el.child(this.agentsSwitch(t)))
               .child(
                 IconButton({
                   id: "space-new",
