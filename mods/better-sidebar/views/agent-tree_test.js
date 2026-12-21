@@ -1,4 +1,4 @@
-import { agentTrees, applyAdopted, unassignedTerminals, compactAgent } from "./agent-tree.js";
+import { agentTrees, applyAdopted, unassignedTerminals, compactAgent, terminalMachine, foreignMachine } from "./agent-tree.js";
 
 Deno.test("indexed subtree preserves display order and connector lines", () => {
   const tree = agentTrees([
@@ -48,4 +48,14 @@ Deno.test("parked children stay under a sleeping parent across status changes an
     if (unassignedTerminals([all[1]], panes, [])[0]?.address !== child.address) throw new Error("lost child");
   }
   if (!compactAgent("sleep", []) || compactAgent("idle", [])) throw new Error("unexpected compact row");
+});
+
+Deno.test("a sub-agent on another machine than its workspace is tagged; same machine is not", () => {
+  if (terminalMachine("elo/t2g") !== "elo") throw new Error("remote prefix");
+  if (terminalMachine("t18n") !== null) throw new Error("local bare");
+  if (foreignMachine("vsg/t2g", "elo") !== "vsg") throw new Error("cross remote");
+  if (foreignMachine("elo/t2g", "elo") !== null) throw new Error("same remote");
+  if (foreignMachine("t18n", null) !== null) throw new Error("both local");
+  if (foreignMachine("elo/t2g", null) !== "elo") throw new Error("remote sub in local workspace");
+  if (foreignMachine("t18n", "elo") !== "local") throw new Error("local sub in remote workspace");
 });

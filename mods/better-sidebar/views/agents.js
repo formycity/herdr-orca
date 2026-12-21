@@ -23,10 +23,10 @@ import {
 } from "herdr";
 import { dismissHoverCard } from "./card.js";
 import { findNode, hasSpacesView } from "./find-node.js";
-import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption } from "./ui.js";
+import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption, MachineTag } from "./ui.js";
 import { clampOffset, rowWindow, thumbGeometry } from "./row-window.js";
 import { renderBatch } from "./render-batch.js";
-import { agentTrees, applyAdopted } from "./agent-tree.js";
+import { agentTrees, applyAdopted, foreignMachine } from "./agent-tree.js";
 import { agentTitleContext, agentTooltip, cleanTitle, resolveAgentTitle } from "./agent-title.js";
 import {
   GROUP_KEY,
@@ -440,11 +440,12 @@ export class Agents {
     else run("terminal.peek", { terminal: addr });
   }
 
-  subRow(t, s, shown, compact, nested = false) {
+  subRow(t, s, shown, compact, nested = false, workspaceMachine = null) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
     const on = k.address === shown;
+    const foreign = foreignMachine(k.address, workspaceMachine);
     return h_flex()
       .id(`sub-${k.address}`)
       .pl(nested ? 55 : 39)
@@ -480,7 +481,8 @@ export class Agents {
           .text_color(on ? t.foreground : t.muted)
           .child(k.name || k.template || k.program?.name || k.address),
       )
-      .tooltip(`${k.address} · ${k.parent}`)
+      .tooltip(`${k.address} · ${k.parent}${foreign ? ` · on ${foreign}` : ""}`)
+      .when(Boolean(foreign), (el) => el.child(div().flex_none().ml(5).child(MachineTag(foreign))))
       .when(Boolean(k.name || k.template || k.program?.name), el => el.child(
         div().flex_none().mx(5).text_size(11).text_color(t.dim).child(k.address.split("/").pop())))
       .child(this.status(t, { status: st }, compact));
@@ -612,6 +614,8 @@ export class Agents {
       const path = folderPaths[agent.space];
       return path && name ? `${path}/${name}` : name;
     };
+    const spaceMachines = new Map(spaces().map((sp) => [sp.id, sp.machine ?? null]));
+    const workspaceMachineOf = (agent) => spaceMachines.get(agent.space) ?? null;
     const prefixTitle = (a) => {
       const { tabName = a.tab_name, argv } = titleContext(a);
       if (tabName && tabName !== a.program?.name) return tabName;
@@ -644,6 +648,7 @@ export class Agents {
       list,
       titleContext,
       spaceName,
+      workspaceMachineOf,
       details: agentDetails(list, titles, titleContext, spaceName),
       groups,
       folderPaths,
@@ -748,7 +753,7 @@ export class Agents {
         rows.push({ height: 30, draw: () => this.agentRow(agent, subs, view, t, folder, tag) });
         if (this.folded.has(agent.address)) return;
         for (const sub of subs)
-          rows.push({ height: 26, draw: () => this.subRow(t, sub, view.shown, view.byPriority, Boolean(folder)) });
+          rows.push({ height: 26, draw: () => this.subRow(t, sub, view.shown, view.byPriority, Boolean(folder), view.workspaceMachineOf(agent)) });
       };
       if (!group.entries) {
         for (const agent of group.members) agentRows(agent, null);

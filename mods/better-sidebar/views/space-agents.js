@@ -6,10 +6,10 @@ import { h_flex } from "gpui-base";
 import { agents, terminals, focused, spaces, run, shared, setShared, layout } from "herdr";
 import { findNode } from "./find-node.js";
 import { nextInlineAgents } from "./toggle-agents.js";
-import { TEXT, Icon } from "./ui.js";
+import { TEXT, Icon, MachineTag } from "./ui.js";
 import { renameSession, kidStatus, duration, icon, statusMark, agentTreeForRender } from "./agents.js";
 import { derivedStatus, mostUrgent, idleSinceMs, DEFAULT_SLEEP_AFTER_MS } from "./agent-sleep.js";
-import { agentTrees } from "./agent-tree.js";
+import { agentTrees, foreignMachine } from "./agent-tree.js";
 import { agentTitleContext, agentTooltip, resolveAgentTitle } from "./agent-title.js";
 import { dismissHoverCard } from "./card.js";
 
@@ -146,10 +146,11 @@ export class SpaceAgents {
 
   rows(spaceId, t, indent) {
     const { active, sleeping } = this.grouped(spaceId);
+    const workspaceMachine = spaces().find((sp) => sp.id === spaceId)?.machine ?? null;
     const rows = active.flatMap(({ a, subs, shown }) => {
       const row = this.agentRow(a, subs, t, indent, shown);
       if (this.folded.has(a.address)) return [row];
-      return [row, ...subs.map((s) => this.subRow(s, t, indent + 6))];
+      return [row, ...subs.map((s) => this.subRow(s, t, indent + 6, workspaceMachine))];
     });
     if (sleeping.length) {
       rows.push(h_flex().w_full().flex_none().flex_wrap().pl(indent).pr(8).py(2).gap(4)
@@ -258,11 +259,12 @@ export class SpaceAgents {
       .when(!open, (el) => el.child(String(subs.length)));
   }
 
-  subRow(s, t, indent) {
+  subRow(s, t, indent, workspaceMachine = null) {
     const k = s.t;
     const st = kidStatus(k, this.view.status);
     const pic = icon(k.program, 13, t.foreground);
     const on = k.address === this.shown;
+    const foreign = foreignMachine(k.address, workspaceMachine);
     return h_flex()
       .id(`sa-sub-${k.address}`)
       .h(24)
@@ -282,7 +284,8 @@ export class SpaceAgents {
       .child(div().flex_1().min_w(0).truncate().text_size(TEXT.small)
         .text_color(on || st === "blocked" ? t.foreground : t.muted)
         .child(k.name || k.template || k.program?.name || k.address))
-      .tooltip(`${k.address} · ${k.parent}`)
+      .tooltip(`${k.address} · ${k.parent}${foreign ? ` · on ${foreign}` : ""}`)
+      .when(Boolean(foreign), (el) => el.child(div().flex_none().ml(5).child(MachineTag(foreign))))
       .when(Boolean(k.name || k.template || k.program?.name), el => el.child(
         div().flex_none().mx(5).text_size(11).text_color(t.dim).child(k.address.split("/").pop())))
       .child(statusMark(t, st));

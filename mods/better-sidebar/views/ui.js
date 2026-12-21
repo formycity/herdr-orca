@@ -35,6 +35,26 @@ export function Badge(text) {
     .child(String(text));
 }
 
+// A tag naming the machine a sub-agent runs on when it is not its workspace's.
+export function MachineTag(label) {
+  const t = theme();
+  return h_flex()
+    .flex_none()
+    .gap(3)
+    .items_center()
+    .px(5)
+    .py(1)
+    .rounded(RADIUS.small)
+    .border_1()
+    .border_color(t.accent)
+    .bg(t.accent + "1f")
+    .text_size(TEXT.badge)
+    .text_color(t.accent)
+    .tooltip(`Sub-agent on ${label}`)
+    .child(svg("mods/workspace-chrome/server.svg").size(10).flex_none())
+    .child(String(label));
+}
+
 export function IconButton({ id, icon, label, onClick, iconSize = 15, muted = false }) {
   const t = theme();
   return div()
