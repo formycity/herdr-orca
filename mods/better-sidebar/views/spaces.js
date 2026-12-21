@@ -48,7 +48,18 @@ import { clampScroll, dragOffset, readScroll, revealOffset, thumbGeometry, wheel
 
 const CARD_DELAY_MS = 450;
 const CARD_CLOSE_MS = 250;
-const FOLDER_STEP = 14;
+const FOLDER_STEP = 16;
+const HEADER_PL = 6;
+const CHEVRON_W = 12;
+const CHEVRON_GAP = 4;
+const ICON_SLOT = 18;
+const LABEL_GAP = 7;
+const ROW_PL = 6;
+const ROW_PR = 8;
+const TREE_STEP = ICON_SLOT + LABEL_GAP;
+const BRANCH_ICON = 13;
+const TREE_TEXT_STEP = TREE_STEP + BRANCH_ICON + LABEL_GAP;
+const HEADER_TEXT_PL = HEADER_PL + CHEVRON_W + CHEVRON_GAP + TREE_STEP;
 
 // A repo's working folder, from the [machine, git common dir] key.
 const repoRoot = (g) => JSON.parse(g.repo)[1].replace(/\/\.git\/?$/, "");
@@ -58,8 +69,8 @@ const projectOf = (w, g, settings) => (g?.repo ? (settings ?? shared("projects.s
 const shownName = (w, g, settings) => (!w.named && g && !g.linked && projectOf(w, g, settings)?.name) || w.name;
 // The title line's height: the detail line and the agents hang under it, so the title
 // must sit at the top instead of being centred in a tall box (which reads as empty space).
-const TITLE_H = 30;
-const TREE_TITLE_H = 28;
+const TITLE_H = 28;
+const TREE_TITLE_H = 26;
 
 // The tree helpers are being added next door. Until they land, this local copy keeps the
 // sidebar loading and follows the same parent/cycle rules; once present, theirs wins.
@@ -790,14 +801,15 @@ export class Spaces {
   grouped(t, collapsed) {
     const rows = this.ordered();
     this.owners = [];
-    const draw = (r) => this.own(collapsed ? this.compact(r, t) : this.row(r, t), this.rowIds(r));
-    const drawAll = (rs, m) => (collapsed ? rs.map(draw) : this.groupedRows(rs, t, m));
     const remote = [
       ...new Set([
         ...rows.map((r) => r.w.machine).filter(Boolean),
         ...this.machines.map((m) => m.name),
       ]),
     ].sort();
+    this.hasMachine = remote.length > 0;
+    const draw = (r) => this.own(collapsed ? this.compact(r, t) : this.row(r, t), this.rowIds(r));
+    const drawAll = (rs, m) => (collapsed ? rs.map(draw) : this.groupedRows(rs, t, m));
     if (!remote.length) {
       return this.machineLoading(null) && !rows.length
         ? [this.own(this.loadingRow(null, t, collapsed), [])]
@@ -932,9 +944,10 @@ export class Spaces {
     return ids;
   }
 
-  workspaceBlock({ batch, chips }, t) {
-    if (!chips) return this.row(batch[0], t);
-    return h_flex().w_full().flex_none().flex_wrap().gap(5).py(4).pr(6).pl(batch[0].tree ? 30 : 8)
+  workspaceBlock({ batch, chips }, t, inFolder = false) {
+    if (!chips) return this.row(batch[0], t, inFolder);
+    const pl = this.rowLeft(inFolder) + (batch[0].tree ? TREE_STEP : 0);
+    return h_flex().w_full().flex_none().flex_wrap().gap(5).py(4).pr(6).pl(pl)
       .children(batch.map(({ w, i, g, tree }) => {
         const chip = h_flex().id(`sleep-space-${w.id}`).h(28).pl(5).pr(8).gap(6).max_w(144).min_w(0)
           .items_center().rounded(7).bg(t.raised).text_color(t.foreground).text_size(12.5)
@@ -946,6 +959,10 @@ export class Spaces {
           .child(div().min_w(0).truncate().child(shownName(w, g, this.frame.settings)));
         return this.withDragging(chip, w, i);
       }));
+  }
+
+  rowLeft(inFolder = false) {
+    return !inFolder && this.hasMachine ? FOLDER_STEP + ROW_PL : ROW_PL;
   }
 
   // A machine's rows under its folders, in folder order; Unfiled follows. While one of its
@@ -988,12 +1005,13 @@ export class Spaces {
       const header = decorateFolderHeader(this.groupHeader(group, m, ids, folded, t), group, m, t);
       const inner = [this.sized(header, `ghead-${tag}`)];
       const following = [];
+      const baseIndent = this.hasMachine ? FOLDER_STEP : 0;
       if (!folded) {
         if (mine.length) {
-          inner.push(v_flex().flex_none().pl(FOLDER_STEP * (depth + 1))
-            .children(rows.map(block => this.sized(this.workspaceBlock(block, t), block.key))));
+          inner.push(v_flex().flex_none().pl(FOLDER_STEP)
+            .children(rows.map(block => this.sized(this.workspaceBlock(block, t, true), block.key))));
         } else if (!children.length) {
-          inner.push(this.emptyGroupRow(group, m, t, depth));
+          inner.push(this.emptyGroupRow(group, m, t));
         }
         for (const child of children) {
           const childTag = `${child.id}@${m ?? "local"}`;
@@ -1007,7 +1025,7 @@ export class Spaces {
       }
       const sub = folded ? null : { head: `ghead-${tag}`, rows: [...rows, ...following] };
       out.push(this.own(v_flex().id(`group-block-${tag}`).flex_none().mt(4).rounded(9)
-        .pl(FOLDER_STEP * depth)
+        .ml(baseIndent + FOLDER_STEP * depth)
         .when(Boolean(tint), (el) => el.bg(tint).pb(folded ? 0 : 4))
         .children(inner), ids, sub));
     }
@@ -1027,11 +1045,11 @@ export class Spaces {
     const newFolder = newFolderButtonOf({ id: `group-new-in-${tag}`, machine: m, parent: group.id });
     return h_flex()
       .id(`group-${tag}`)
-      .h(30)
+      .h(28)
       .flex_none()
-      .pl(6)
+      .pl(HEADER_PL)
       .pr(4)
-      .gap(7)
+      .gap(CHEVRON_GAP)
       .items_center()
       .rounded(7)
       .cursor_pointer()
@@ -1049,10 +1067,14 @@ export class Spaces {
       .on_mouse_down("right", () => this.groupMenu(group, m))
       .on_mouse_move((_e, cx) => this.dragOver({ group: group.id, m }, m, cx, folded))
       .on_mouse_up("left", (_e, cx) => this.dropOn({ group: group.id, m }, cx))
-      .child(Icon(`chevron-${folded ? "right" : "down"}`, 12).text_color(t.dim))
-      .child(Icon("folder", 15).text_color((group.color && t[group.color]) || t.muted))
-      .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground)
-        .when(!this.dragging, (el) => el.tooltip(group.name)).child(group.name))
+      .child(Icon(`chevron-${folded ? "right" : "down"}`, CHEVRON_W).text_color(t.dim))
+      .child(
+        h_flex().min_w(0).gap(LABEL_GAP).items_center()
+          .child(h_flex().w(ICON_SLOT).flex_none().items_center().justify_center()
+            .child(Icon("folder", 15).text_color((group.color && t[group.color]) || t.muted)))
+          .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground)
+            .when(!this.dragging, (el) => el.tooltip(group.name)).child(group.name)),
+      )
       .child(div().flex_1())
       .when(Boolean(summary), (el) => el.child(summary))
       .when(hovered, (el) => el.child(IconButton({ id: `group-space-new-${tag}`, icon: "plus",
@@ -1068,14 +1090,14 @@ export class Spaces {
     openGroupMenu(group.id, this.knownProjects(m), m, this.folderOrder(m).map((x) => x.group.id));
   }
 
-  emptyGroupRow(group, m, t, depth = 0) {
+  emptyGroupRow(group, m, t) {
     const target = this.isTarget({ group: group.id, m });
     return div()
       .id(`group-empty-${group.id}@${m ?? "local"}`)
       .h(26)
       .flex_none()
       .mx(4)
-      .pl(27 + FOLDER_STEP * depth)
+      .pl(HEADER_TEXT_PL - 4)
       .flex()
       .items_center()
       .rounded(6)
@@ -1272,9 +1294,10 @@ export class Spaces {
   loadingRow(m, t, collapsed) {
     return div()
       .id(`machine-loading-${m ?? "local"}`)
-      .h(28)
+      .h(26)
       .flex_none()
-      .px(8)
+      .pl(collapsed ? 8 : this.rowLeft(false))
+      .pr(8)
       .text_size(TEXT.small)
       .text_color(t.dim)
       .child(collapsed ? "…" : "Loading…");
@@ -1283,10 +1306,11 @@ export class Spaces {
   newSpaceRow(m, t, collapsed) {
     return h_flex()
       .id(`machine-new-${m ?? "local"}`)
-      .h(28)
+      .h(26)
       .flex_none()
-      .px(8)
-      .gap(7)
+      .pl(collapsed ? 8 : this.rowLeft(false))
+      .pr(8)
+      .gap(LABEL_GAP)
       .items_center()
       .rounded(7)
       .text_size(TEXT.small)
@@ -1325,11 +1349,11 @@ export class Spaces {
     // Laid out like a folder header (chevron first), a step bolder; the dot is green while connected.
     const bar = h_flex()
       .id(`machine-${m ?? "local"}`)
-      .h(30)
+      .h(26)
       .flex_none()
-      .pl(6)
+      .pl(HEADER_PL)
       .pr(2)
-      .gap(7)
+      .gap(CHEVRON_GAP)
       .items_center()
       .rounded(7)
       .cursor_pointer()
@@ -1340,9 +1364,13 @@ export class Spaces {
         localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
         cx.notify();
       })
-      .child(Icon(`chevron-${folded ? "right" : "down"}`, 12).text_color(t.dim))
-      .child(Icon(m ? "server" : "monitor", 14).text_color(t.muted))
-      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(m ?? "This computer"))
+      .child(Icon(`chevron-${folded ? "right" : "down"}`, CHEVRON_W).text_color(t.dim))
+      .child(
+        h_flex().flex_1().min_w(0).gap(LABEL_GAP).items_center()
+          .child(h_flex().w(ICON_SLOT).flex_none().items_center().justify_center()
+            .child(Icon(m ? "server" : "monitor", 15).text_color(t.muted)))
+          .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(m ?? "This computer")),
+      )
       .when(Boolean(summary), (el) => el.child(summary))
       .when(!connected, (el) =>
         el.child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child((machine?.state ?? "asleep").replace(/_/g, " "))),
@@ -1487,7 +1515,7 @@ export class Spaces {
     return h_flex()
       .id(`space-detail-${w.id}`)
       .h(20)
-      .pl(tree ? 44 : 27)
+      .pl(tree ? TREE_TEXT_STEP : TREE_STEP)
       .gap(6)
       .items_center()
       .text_size(TEXT.label)
@@ -1583,13 +1611,15 @@ export class Spaces {
 
   // ── Expanded/compact rows and sidebar rendering ──────────────────────────
 
-  row({ w, i, g, tree }, t) {
+  row({ w, i, g, tree }, t, inFolder = false) {
     const detail = this.hasDetail(w, g);
     const titleH = tree ? TREE_TITLE_H : TITLE_H;
+    const left = this.rowLeft(inFolder);
     const row = v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .px(8)
+      .pl(left)
+      .pr(ROW_PR)
       .flex_none()
       .rounded(8)
       .when(w.active, (el) => el.bg(t.selected))
@@ -1615,7 +1645,7 @@ export class Spaces {
     // Agents line up with the space's name: past the avatar, or past a worktree's branch icon.
     return v_flex().id(`space-block-${w.id}`).flex_none().pb(2)
       .child(wrap)
-      .children(this.agents.rows(w.id, t, tree ? 52 : 35));
+      .children(this.agents.rows(w.id, t, left + (tree ? TREE_TEXT_STEP : TREE_STEP)));
   }
 
   // ── Hover card: the row's PR, issue and ports (views/card.js) ────────────
@@ -1837,9 +1867,9 @@ export class Spaces {
     // A port is the title's only cue when there is no detail line; with one, it stays below.
     const portOnTitle = this.showPorts() && ports.length > 0 && !this.hasDetail(w, g);
     return h_flex()
-      .gap(9)
+      .gap(LABEL_GAP)
       .items_center()
-      .when(Boolean(tree), (el) => el.pl(22))
+      .when(Boolean(tree), (el) => el.pl(TREE_STEP))
       .child(this.workspaceIcon(w, g, tree, t))
       .child(
         div().flex_1().min_w(0).truncate().when(!this.dragging, (el) => el.tooltip(w.name)).text_color(t.foreground).child(shownName(w, g, this.frame?.settings)),

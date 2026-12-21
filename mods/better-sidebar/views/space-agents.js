@@ -209,7 +209,7 @@ export class SpaceAgents {
     const when = idleSinceMs(a.since, this.changed[a.address]?.at, this.tabChangedAt?.get(a.tab));
     const color = !a.focused && shown === "idle" ? t.muted : t.foreground;
     const name = this.view.names?.[a.address] ?? resolveAgentTitle(a, ctx) ?? (a.program?.name || (ctx.tabName ?? a.tab_name) || "");
-    return row.h(26).pl(indent).pr(8).gap(8).tooltip(tooltip)
+    return row.h(24).pl(indent).pr(8).gap(7).tooltip(tooltip)
       .when(a.focused, (el) => el.bg(t.raised))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(color).child(name))
