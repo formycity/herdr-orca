@@ -16,8 +16,6 @@ at 12,16 over the sidebar. The root background is `canvas`; terminals have 14×1
 
 - **Sidebar** (268px, 44–480, foldable with `cmd-b`):
   - `brand` (46px): Herdr's `workspace-chrome` brand row.
-  - `sidebar-nav` (101px): Orca-style links, **Automations**, **Issues** and **Mod settings**, each
-    opening its mod as a popup (`automations`, `issues`, munza's `better-config`).
   - **Spaces** (`better-sidebar`): one section per machine (a 30px bar: chevron, monitor or
     server icon, bold name, a green dot while connected, **+**; a 1px rule above every machine but
     the first), and inside it your **folders** (tinted blocks: chevron, colored folder icon, name,
@@ -37,6 +35,7 @@ at 12,16 over the sidebar. The root background is `canvas`; terminals have 14×1
 - **Main**: the active tab's panes as cards (radius 10, gap 8, 1px `border`, `accent` when focused,
   framed even when alone) with a 30px `my-pane` header: program icon, agent name, folder, status,
   and split/zoom/close on the right.
+- **Automations** and **Mod settings** open from the two icons just before Files in the tab bar.
 - **Right panel** (368px, 280–900, hidden until toggled): a stack of **Files** (`files-open-with`)
   and **Changes** (munza's `better-changes`, installed separately).
 - **Status bar** (28px): Claude Code / Codex / Antigravity usage windows (`usage-limits`, left), commands and the
@@ -130,7 +129,7 @@ Project settings, Open in VS Code (cmd-g) and context menus (`my-menu`).
   yellow from 30%, red from 60%; memory yellow from 30% of RAM, red from 50%. Click: spaces by
   memory with CPU, memory and heaviest process, expanding to terminals (click one to go to it), a
   Herdr row, and Sleep / Wake per space.
-- **Issues** (from the sidebar nav): Issues/PRs/Projects tabs (Projects: the repo's GitHub
+- **Issues** (optional popup): Issues/PRs/Projects tabs (Projects: the repo's GitHub
   Projects as a board or table, Group by, a Filter panel for iterations and fields, field edits), repo picker, filters, assignee/status menus
   (anchored under the control), Start/Open per row. **Start** opens Create worktree with that issue
   or PR picked, or switches to its space if one is open.

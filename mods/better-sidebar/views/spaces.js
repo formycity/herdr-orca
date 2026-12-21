@@ -1,3 +1,4 @@
+import { workspaceRows } from "./workspace-rows.js";
 // The spaces list: the branch and PR status under each name, nested worktrees.
 // Repository facts follow each space's first terminal.
 import { div, image } from "gpui-kit";
@@ -931,11 +932,27 @@ export class Spaces {
     return ids;
   }
 
+  workspaceBlock({ batch, chips }, t) {
+    if (!chips) return this.row(batch[0], t);
+    return h_flex().w_full().flex_none().flex_wrap().gap(5).py(4).pr(6).pl(batch[0].tree ? 30 : 8)
+      .children(batch.map(({ w, i, g, tree }) => {
+        const chip = h_flex().id(`sleep-space-${w.id}`).h(28).pl(5).pr(8).gap(6).max_w(144).min_w(0)
+          .items_center().rounded(7).bg(t.raised).text_color(t.foreground).text_size(12.5)
+          .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+          .when(this.pressed !== null && this.over === i, el => el.bg(t.selected))
+          .when(!this.dragging, el => el.tooltip([w.name, w.folder].filter(Boolean).join(" · ")))
+          .on_mouse_down("right", () => this.menu(w))
+          .child(this.workspaceIcon(w, g, tree, t))
+          .child(div().min_w(0).truncate().child(shownName(w, g, this.frame.settings)));
+        return this.withDragging(chip, w, i);
+      }));
+  }
+
   // A machine's rows under its folders, in folder order; Unfiled follows. While one of its
   // spaces is dragged, a zone at the end makes a new folder with it.
   groupedRows(rows, t, m) {
     const s = this.frame.groups;
-    const draw = (r) => this.own(this.row(r, t), this.rowIds(r));
+    const blocks = list => workspaceRows(list, id => this.agents.quiet(id), r => this.rowIds(r));
     const shown = new Set(groupsOn(s, m).map((group) => group.id));
     const units = [];
     for (const r of rows) {
@@ -964,7 +981,7 @@ export class Spaces {
       const ids = this.folderIds(group.id, m, s);
       const children = childGroupsOf(s, m, group.id);
       const mine = units.filter((u) => s.projects[u.key] === group.id).flatMap((u) => u.rows);
-      const rows = folded ? [] : mine.map((r) => ({ key: `grow-${r.w.id}`, ids: this.rowIds(r) }));
+      const rows = folded ? [] : blocks(mine);
       // Dragging (reorder among siblings, drop into a folder) is applied here, on the header
       // this list just built. It used to be patched onto Spaces.prototype from groups.js,
       // which only worked by import order.
@@ -974,7 +991,7 @@ export class Spaces {
       if (!folded) {
         if (mine.length) {
           inner.push(v_flex().flex_none().pl(FOLDER_STEP * (depth + 1))
-            .children(mine.map((r) => this.sized(this.row(r, t), `grow-${r.w.id}`))));
+            .children(rows.map(block => this.sized(this.workspaceBlock(block, t), block.key))));
         } else if (!children.length) {
           inner.push(this.emptyGroupRow(group, m, t, depth));
         }
@@ -985,8 +1002,7 @@ export class Spaces {
             key: `ghead-${childTag}`,
             ids: this.folderIds(child.id, m, s, new Set([group.id])),
           });
-          following.push(...units.filter((u) => s.projects[u.key] === child.id).flatMap((u) => u.rows)
-            .map((r) => ({ key: `grow-${r.w.id}`, ids: this.rowIds(r) })));
+          following.push(...blocks(units.filter((u) => s.projects[u.key] === child.id).flatMap((u) => u.rows)));
         }
       }
       const sub = folded ? null : { head: `ghead-${tag}`, rows: [...rows, ...following] };
@@ -998,7 +1014,7 @@ export class Spaces {
     // Loose spaces sit beside the folders. Where a dragged unit can land is drawn over the
     // list (see dragZones), so the list itself is the same height whether or not you drag.
     const rest = units.filter((u) => !shown.has(s.projects[u.key])).flatMap((u) => u.rows);
-    out.push(...rest.map(draw));
+    out.push(...blocks(rest).map(block => this.own(this.workspaceBlock(block, t), block.ids)));
     return out;
   }
 
@@ -1823,8 +1839,8 @@ export class Spaces {
     return h_flex()
       .gap(9)
       .items_center()
-      .when(Boolean(tree), (el) => el.pl(22).child(Icon("branch", 13).text_color(t.dim)))
-      .when(!tree, (el) => el.child(this.avatar(w, t, g)))
+      .when(Boolean(tree), (el) => el.pl(22))
+      .child(this.workspaceIcon(w, g, tree, t))
       .child(
         div().flex_1().min_w(0).truncate().when(!this.dragging, (el) => el.tooltip(w.name)).text_color(t.foreground).child(shownName(w, g, this.frame?.settings)),
       )
@@ -1879,6 +1895,10 @@ export class Spaces {
   foldLabel(kids, agents, folded) {
     const what = [kids && `${kids} worktree${kids === 1 ? "" : "s"}`, agents && "agents"].filter(Boolean).join(" and ");
     return folded ? `Show ${what}` : `Hide ${kids && agents ? "worktrees and agents" : kids ? "worktrees" : "agents"}`;
+  }
+
+  workspaceIcon(w, g, tree, t) {
+    return tree ? Icon("branch", 13).text_color(t.dim) : this.avatar(w, t, g);
   }
 
   avatar(w, t, g) {

@@ -81,6 +81,15 @@ sidebar = { id: "sidebar", size: { px: 268 } };
 assert.equal(find(tabs.render(), "sidebar-toggle"), null);
 assert.deepEqual(calls, []);
 
+const bar = tabs.render();
+assert.equal(find(bar, "nav-issues"), null);
+for (const [name, label] of [["automations", "Automations"], ["better-config", "Mod settings"]]) {
+  const entry = find(bar, "nav-" + name);
+  assert.equal(entry.style.tooltip, label);
+  entry.handlers.on_click();
+  assert.deepEqual(calls.pop(), ["mod.open", { name }]);
+}
+
 // Hidden: the button is still there, to show it again, and it toggles the sidebar.
 calls.length = 0;
 sidebar = { id: "sidebar", hidden: true, size: { px: 268 } };

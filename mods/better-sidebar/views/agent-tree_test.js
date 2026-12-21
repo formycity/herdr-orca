@@ -1,4 +1,4 @@
-import { agentTrees, applyAdopted } from "./agent-tree.js";
+import { agentTrees, applyAdopted, unassignedTerminals, compactAgent } from "./agent-tree.js";
 
 Deno.test("indexed subtree preserves display order and connector lines", () => {
   const tree = agentTrees([
@@ -24,4 +24,28 @@ Deno.test("an adopted pane nests under the chosen pane, and a visible pane stays
   const rows = tree("parent").map(({ t }) => t.address);
   if (JSON.stringify(rows) !== JSON.stringify(["child"])) throw new Error(`Bad adopted tree: ${rows}`);
   if (adopted.find((t) => t.address === "shown").parent) throw new Error("visible pane was adopted");
+});
+
+Deno.test("missing parents, unbound panes and detached terminals are reachable without cwd matching", () => {
+  const live = (address, parent = null) => ({ address, parent, state: "live", cwd: "/same" });
+  const root = { ...live("elo/t2gc"), labels: { "herdr.space": "sp", "herdr.tab": "tb" } };
+  const panes = new Map([[root.address, "p1"], ["elo/t2f4", "p2"]]);
+  const all = [root, live("elo/t23c", "t18n"), live("elo/t2f4"), live("loose"),
+    live("a", "b"), live("b", "a"), { address: "old", state: "exited" }];
+  const ids = unassignedTerminals(all, panes, [root, all[2]]).map(t => t.address);
+  if (ids.join() !== "elo/t23c,elo/t2f4,loose,a,b") throw new Error(ids.join());
+});
+
+Deno.test("parked children stay under a sleeping parent across status changes and return to recovery if orphaned", () => {
+  const root = { address: "elo/t2gc", state: "live", labels: { "herdr.space": "sp", "herdr.tab": "tb" } };
+  const panes = new Map([[root.address, "p"]]);
+  for (const status of [null, "idle", "done", "working"]) {
+    const child = { address: "elo/t1yy", state: "live", name: "release", status };
+    const all = applyAdopted([root, child], { [child.address]: root.address }, new Set(panes.keys()));
+    const subs = agentTrees(all)(root.address);
+    if (subs[0]?.t.address !== child.address || compactAgent("sleep", subs)) throw new Error("hidden child");
+    if (unassignedTerminals(all, panes, [root]).length) throw new Error("duplicate");
+    if (unassignedTerminals([all[1]], panes, [])[0]?.address !== child.address) throw new Error("lost child");
+  }
+  if (!compactAgent("sleep", []) || compactAgent("idle", [])) throw new Error("unexpected compact row");
 });

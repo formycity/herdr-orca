@@ -4,7 +4,7 @@
 // a command "worktree" opens the worktree dialog instead.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { home, focused as focusedNow, run, props, closeOverlay, openOverlay, theme, keys, terminals, agents, spaces, panes, exec, shared, setShared } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -29,6 +29,16 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
+// A parked session has no pane. Keep its display name by full terminal address.
+const NAMES = "better-sidebar.session-names";
+function saveName(address, value) {
+  const names = { ...shared(NAMES) };
+  const name = value.trim();
+  if (name) names[address] = name;
+  else delete names[address];
+  setShared(NAMES, names);
+}
+
 const ADOPT_KEY = "better-sidebar.adopted";
 const machineOf = (addr) => (String(addr ?? "").includes("/") ? String(addr).split("/")[0] : "");
 
@@ -37,19 +47,41 @@ const machineOf = (addr) => (String(addr ?? "").includes("/") ? String(addr).spl
 function moveTargets(term) {
   if (!term || term.parent || term.state !== "live") return [];
   const mine = machineOf(term.address);
+  const visible = panes();
+  const source = visible.find(p => p.terminal === term.address);
+  const tabs = new Map();
+  for (const space of spaces())
+    for (const tab of space.tabs ?? []) tabs.set(tab.id, { space, tab });
+  const origin = tabs.get(source?.tab)?.space;
+  const live = new Map(terminals().map(t => [t.address, t]));
+  const byAddress = new Map(agents().map(a => [a.address, a]));
+  const names = shared(NAMES);
   const out = [];
-  for (const p of panes()) {
-    if (!p.terminal || p.terminal === term.address) continue;
-    const other = terminals().find((t) => t.address === p.terminal);
-    if (!other || other.state !== "live" || machineOf(other.address) !== mine) continue;
-    if (!other.program?.agent && !agents().some((a) => a.address === other.address)) continue;
-    const space = spaces().find((s) => s.tabs.some((tab) => tab.id === p.tab));
-    const tab = space?.tabs.find((tab) => tab.id === p.tab);
-    const who = p.name || other.title || other.program?.name || other.address;
-    const where = [space?.name, tab?.name].filter(Boolean).join(" · ");
-    out.push({ parent: other.address, label: where ? `${who} · ${where}` : String(who) });
+  for (const p of visible) {
+    const other = live.get(p.terminal);
+    if (!other || other.address === term.address || other.state !== "live" || machineOf(other.address) !== mine) continue;
+    const agent = byAddress.get(other.address);
+    if (!other.program?.agent && !agent) continue;
+    const { space, tab } = tabs.get(p.tab) ?? {};
+    const sameTab = source?.tab != null && source.tab === p.tab;
+    const local = sameTab || Boolean(origin && origin === space);
+    const name = names?.[other.address] || p.name || agent?.pane_name || tab?.name || agent?.title || other.title || other.name || other.program?.name || other.address;
+    const workspace = space?.name || space?.folder || agent?.space_name || "Unknown workspace";
+    const detail = [workspace, tab?.name, other.program?.name].filter(x => x && x !== name).join(" · ");
+    const search = [name, detail, other.name, agent?.title, other.title, other.address, space?.folder, p.cwd].join(" ").toLowerCase();
+    out.push({ parent: other.address, name, detail, search, workspace, local, sameTab });
   }
-  return out;
+  return out.sort((a, b) => Number(b.local) - Number(a.local) || Number(b.sameTab) - Number(a.sameTab)
+    || a.workspace.localeCompare(b.workspace) || a.name.localeCompare(b.name));
+}
+
+const PAGE = 6;
+function destinations(child, query, all) {
+  const words = query.trim().toLowerCase().split(/\s+/);
+  const matches = moveTargets(terminals().find(t => t.address === child))
+    .filter(row => words.every(word => row.search.includes(word)));
+  const local = matches.filter(row => row.local);
+  return { matches, local, rows: all ? matches : local };
 }
 
 function items(p, git) {
@@ -72,6 +104,7 @@ function items(p, git) {
         ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
         ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
         ...(canDetach ? [["Move to new tab", `my-tabs.detach-pane:${tg.pane}`, {}]] : []),
+        ...(termAddr ? [["Rename session…", "session.rename", { terminal: termAddr }]] : []),
         ...(canMove ? [["Move under…", "move-under", { terminal: term.address }]] : []),
         ...(termAddr ? [["Copy terminal ID", "copy-terminal-id", { terminal: termAddr }]] : []),
         ["Zoom", "pane.zoom", { pane: tg.pane }],
@@ -98,13 +131,6 @@ function items(p, git) {
         ["Close", `my-tabs.close-tab:${tg.id}`, {}],
       ];
       }
-    case "move-under": {
-      const term = terminals().find((t) => t.address === tg.terminal);
-      const targets = moveTargets(term);
-      return targets.length
-        ? targets.map((t) => [t.label, "adopt", { child: term.address, parent: t.parent }])
-        : [["No other pane on this machine", "noop", {}]];
-    }
     case "space":
       return [
         ["Rename", "space.rename", { id: tg.id }],
@@ -138,7 +164,7 @@ function menuIcon(it) {
   const command = it[1];
   if (command === "copy-terminal-id") return "mods/better-sidebar/icons/copy.svg";
   if (command === "hibernate") return `mods/hibernate/${it[2].action === "wake" ? "sun" : "moon"}.svg`;
-  if (command === "move-under" || command === "adopt") return "mods/workspace-chrome/terminal.svg";
+  if (command === "move-under") return "mods/workspace-chrome/terminal.svg";
   if (command.startsWith("my-tabs.detach-pane")) return "mods/my-pane/pop-out.svg";
   const name = closes(it) ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "move-folder" ? "folder" : command === "note" ? "file-text" : command === "app.help" ? "terminal" : command === "app.theme" || command === "project-settings" ? "settings" : command === "pane.split" ? "panel-right" : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
@@ -159,6 +185,23 @@ export default class Menu extends View {
     this.handle = cx.focus_handle();
     this.handle.focus();
     const p = props();
+    if (p?.tab === "session-name") {
+      this.address = p.target.terminal;
+      const value = shared(NAMES)?.[this.address] ?? "";
+      this.field = InputState.new({ value, placeholder: "Session name" });
+      this.field.on("submit", () => this.rename());
+      this.field.focus();
+      return;
+    }
+    if (p?.tab === "move-under") {
+      this.child = p.target.terminal;
+      this.all = !destinations(this.child, "", false).local.length;
+      this.search = InputState.new({ value: "", placeholder: "Search sessions, workspaces or tabs" });
+      this.search.on("change", (_e, cx) => { this.at = 0; this.selected = null; cx.notify(); });
+      this.search.on("submit", () => this.adopt(this.selected));
+      this.search.focus();
+      return;
+    }
     const space = p?.tab === "space" && spaces().find((s) => s.id === p.target?.id);
     const folder = space && place(space);
     if (folder)
@@ -193,20 +236,98 @@ export default class Menu extends View {
     }
     else if (it[1] === "note") openOverlay({ mod: "better-sidebar", kind: "dialog", width: 460, height: 290, props: { view: "note", space: it[2].space } });
     else if (it[1] === "hibernate") setShared("hibernate.request", { nonce: Date.now(), ...it[2] });
+    else if (it[1] === "session.rename")
+      openOverlay({ mod: "my-menu", kind: "dialog", width: 400, height: 174, props: { tab: "session-name", target: it[2] } });
     else if (it[1] === "move-under") {
-      const n = moveTargets(terminals().find((t) => t.address === it[2].terminal)).length;
-      openOverlay({ mod: "my-menu", kind: "popup", width: 340, height: Math.min(420, 28 + Math.max(n, 1) * 31), props: { tab: "move-under", target: { terminal: it[2].terminal } } });
-    }
-    else if (it[1] === "adopt") {
-      const cur = shared(ADOPT_KEY);
-      setShared(ADOPT_KEY, { ...(cur && typeof cur === "object" ? cur : {}), [it[2].child]: it[2].parent });
-      run("terminal.park", { terminal: it[2].child });
+      openOverlay({ mod: "my-menu", kind: "dialog", width: 480, height: 476, props: { tab: "move-under", target: it[2] } });
     }
     else if (it[1] !== "noop") run(it[1], it[2]);
   }
 
+  rename() {
+    saveName(this.address, this.field.value());
+    closeOverlay(props().overlay);
+  }
+
+  nameDialog(t) {
+    const cancel = () => closeOverlay(props().overlay);
+    return v_flex().id("session-name").track_focus(this.handle).size_full().p(16).gap(10)
+      .bg(t.popover).text_color(t.foreground).text_size(12)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") { cx.stop_propagation(); cancel(); }
+      })
+      .child(h_flex().gap(10).items_center()
+        .child(div().font_medium().text_size(15).child("Rename session"))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.address)))
+      .child(div().flex().h(34).px(10).items_center().rounded(7).bg(t.background).border_1().border_color(t.input)
+        .child(Input.new(this.field).w_full().h_full().text_size(13).text_color(t.foreground)))
+      .child(div().text_color(t.muted).child("Leave blank to restore the automatic name."))
+      .child(h_flex().gap(8).items_center().child(div().flex_1())
+        .child(div().id("cancel-name").px(12).py(6).rounded(6).hover(s => s.bg(t.hover)).on_click(cancel).child("Cancel"))
+        .child(div().id("save-name").px(14).py(6).rounded(6).bg(t.selected).hover(s => s.bg(t.hover)).on_click(() => this.rename()).child("Save")));
+  }
+
+  adopt(parent) {
+    // Recheck the displayed address in case a pane closed while browsing.
+    if (!parent || !destinations(this.child, this.search.value(), this.all).rows.some(r => r.parent === parent)) return;
+    const paneName = panes().find(p => p.terminal === this.child)?.name;
+    if (paneName && !shared(NAMES)?.[this.child]) saveName(this.child, paneName);
+    closeOverlay(props().overlay);
+    setShared(ADOPT_KEY, { ...(shared(ADOPT_KEY) ?? {}), [this.child]: parent });
+    run("terminal.park", { terminal: this.child });
+  }
+
+  picker(t) {
+    const { matches, local, rows } = destinations(this.child, this.search.value(), this.all);
+    this.at = Math.max(0, Math.min(this.at, rows.length - 1));
+    this.selected = rows[this.at]?.parent;
+    const start = Math.floor(this.at / PAGE) * PAGE;
+    const button = (id, label, active, click) => div().id(id).rounded(6).px(9).py(5)
+      .text_color(active ? t.foreground : t.muted).when(active, el => el.bg(t.selected))
+      .hover(s => s.bg(t.hover)).on_click((_e, cx) => { click(); this.search.focus(); cx.notify(); }).child(label);
+    const scope = all => { this.all = all; this.at = 0; };
+    return v_flex().id("move-picker").track_focus(this.handle).w_full().h_full().p(14).gap(8)
+      .bg(t.popover).text_size(12).text_color(t.foreground)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") closeOverlay(props().overlay);
+        else if (rows.length && (e.key === "up" || e.key === "down"))
+          this.at = (this.at + (e.key === "up" ? -1 : 1) + rows.length) % rows.length;
+        else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .child(h_flex().items_center().gap(8)
+        .child(div().font_medium().text_size(15).child("Move under…"))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(shared(NAMES)?.[this.child] || panes().find(p => p.terminal === this.child)?.name || this.child)))
+      .child(h_flex().h(34).flex_none().items_center().gap(8).px(10).rounded(8).bg(t.background).border_1().border_color(t.input)
+        .child(svg("mods/workspace-chrome/search.svg").size(14).text_color(t.dim))
+        .child(Input.new(this.search).flex_1().h(32).text_size(13).text_color(t.foreground)))
+      .child(h_flex().gap(5)
+        .child(button("local", "This workspace  " + local.length, !this.all, () => scope(false)))
+        .child(button("all", "All workspaces  " + matches.length, this.all, () => scope(true))))
+      .child(v_flex().flex_1().min_h(0)
+        .when(!rows.length, el => el.child(div().p(16).text_color(t.muted)
+          .child(matches.length ? "No matches here. Try All workspaces." : "No matching sessions on this machine.")))
+        .children(rows.slice(start, start + PAGE).map((row, i) =>
+          h_flex().id("dest-" + row.parent).h(48).flex_none().rounded(7).px(10).gap(10).items_center()
+            .when(start + i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+            .tooltip([row.name, row.detail, row.parent].join(" · ")).on_click(() => this.adopt(row.parent))
+            .child(svg("mods/workspace-chrome/terminal.svg").size(15).text_color(t.muted))
+            .child(v_flex().flex_1().min_w(0).gap(2)
+              .child(div().truncate().font_medium().text_size(13).child(row.name))
+              .child(div().truncate().text_size(11).text_color(t.muted).child(row.detail || row.workspace)))
+            .child(div().max_w(105).truncate().text_size(11).text_color(t.dim).child(row.sameTab ? "Same tab · " + row.parent : row.parent)))))
+      .child(h_flex().items_center().gap(4).text_color(t.muted)
+        .child(div().flex_1().child("↑ ↓  Select    ↵  Move    Esc  Cancel"))
+        .when(start > 0, el => el.child(button("prev", "‹", false, () => { this.at = start - PAGE; })))
+        .when(rows.length > PAGE, el => el.child(div().child((1 + start / PAGE) + " / " + Math.ceil(rows.length / PAGE))))
+        .when(start + PAGE < rows.length, el => el.child(button("next", "›", false, () => { this.at = start + PAGE; }))));
+  }
+
   render(cx) {
     const t = theme();
+    if (this.field) return this.nameDialog(t);
+    if (this.search) return this.picker(t);
     const list = items(props(), this.git);
     return v_flex()
       .id("menu")

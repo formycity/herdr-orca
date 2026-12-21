@@ -41,4 +41,54 @@ assert.equal(copy(context.getItems({ tab: "tab", target: { id: "t1" } })), "t19v
 paneList = [{ pane: "pm", tab: "t1", terminal: null }];
 assert.equal(copy(context.getItems({ tab: "tab", target: { id: "t1" } })), undefined, "tab without terminals has no copy item");
 assert.ok(!names(context.getItems({ tab: "pane", target: { pane: "pm" } })).includes("Copy terminal ID"), "mod pane has no copy item");
+
+
+// The clicked pane belongs to B, even though A has focus.
+context.spaces = () => [
+  { name: "Alpha", tabs: [{ id: "a" }] },
+  { name: "Beta", tabs: [{ id: "b" }, { id: "c", name: "Review" }] },
+];
+focus = { tab: "a" };
+paneList = ["away", "source", "near", "same", "remote/id", "dead", "shell"].map((terminal, i) =>
+  ({ terminal, tab: ["a", "b", "c", "b"][i] || "b", name: terminal }));
+terminalList = paneList.map(({ terminal: address }) => ({
+  address, state: address === "dead" ? "closed" : "live", program: { agent: address !== "shell" },
+}));
+const targets = (q, all) => Array.from(context.destinations("source", q, all).rows, r => r.parent);
+assert.deepEqual(targets("", false), ["same", "near"]);
+assert.deepEqual(targets("", true), ["same", "near", "away"]);
+assert.deepEqual(targets("REVIEW beta", false), ["near"]);
+assert.deepEqual(targets("alpha", false), []);
+assert.deepEqual(targets("alpha", true), ["away"]);
+const menu = vm.runInContext("new Menu()", context);
+const actions = [];
+const saved = {};
+Object.assign(context, {
+  props: () => ({ overlay: "picker" }), closeOverlay: () => {},
+  shared: key => saved[key],
+  setShared: (key, map) => {
+    saved[key] = map;
+    if (key === "better-sidebar.adopted") actions.push(map.source);
+  }, run: cmd => actions.push(cmd),
+});
+Object.assign(menu, { child: "source", all: true, search: { value: () => "" } });
+paneList.shift();
+menu.adopt("away");
+assert.deepEqual(actions, []);
+menu.adopt("near");
+assert.deepEqual(actions, ["near", "terminal.park"]);
+const namesKey = "better-sidebar.session-names";
+assert.equal(saved[namesKey].source, "source", "preserve pane name when parking");
+paneList = paneList.filter(p => p.terminal !== "source");
+menu.address = "source";
+menu.field = { value: () => "  子任务  " };
+menu.rename();
+assert.equal(saved[namesKey].source, "子任务");
+assert.equal(saved["better-sidebar.adopted"].source, "near");
+context.saveName("near", "主任务");
+assert.deepEqual(targets("主任务", true), ["near"]);
+context.saveName("source", "  ");
+assert.equal(saved[namesKey].source, undefined);
+assert.equal(saved[namesKey].near, "主任务");
+assert.equal(saved["better-sidebar.adopted"].source, "near");
 console.log("my-menu: ok");

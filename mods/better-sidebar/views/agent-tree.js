@@ -36,3 +36,26 @@ export function agentTrees(terminals) {
     return trees.get(address);
   };
 }
+
+// A pane already has a tab. Only listed agents can anchor a sidebar subtree.
+// Walk down from those roots so lost parents and disconnected cycles are recoverable.
+export function unassignedTerminals(all, paneOf, listed) {
+  const live = all.filter(t => t.state === "live");
+  const children = new Map();
+  for (const t of live) {
+    if (!children.has(t.parent)) children.set(t.parent, []);
+    children.get(t.parent).push(t.address);
+  }
+  const reachable = new Set(listed.map(a => a.address));
+  for (const address of reachable)
+    for (const child of children.get(address) ?? []) reachable.add(child);
+  return live.filter(t => {
+    // A live pane can survive missing core labels. Offer focus, never a second pane.
+    if (paneOf.has(t.address)) return !t.labels?.["herdr.space"] || !t.labels?.["herdr.tab"];
+    return !reachable.has(t.address);
+  });
+}
+
+export function compactAgent(status, subs) {
+  return status === "sleep" && subs.length === 0;
+}

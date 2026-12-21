@@ -145,7 +145,7 @@ export default class Pane extends View {
     const all = panes();
     const p = all.find((x) => x.pane === props()?.pane);
     if (!p) return div();
-    const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const name = shared("better-sidebar.session-names")?.[p.terminal] || p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
@@ -181,6 +181,13 @@ export default class Pane extends View {
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
       .when(this.hovered, el => el
+        .when(Boolean(p.terminal), el => el.child(
+          div().id(`ph-name-${pane}`).p(3).rounded(4).text_color(t.dim)
+            .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Rename session")
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              openOverlay({ mod: "my-menu", kind: "dialog", width: 400, height: 174, props: { tab: "session-name", target: { terminal: p.terminal } } });
+            }).child(svg("mods/workspace-chrome/square-pen.svg").size(14))))
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }, "Split right"))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }, "Split down"))
         .when(canDetach, el => el.child(this.button(t, `ph-t-${pane}`, "pop-out", `my-tabs.detach-pane:${pane}`, {}, "Move to new tab")))
@@ -190,7 +197,7 @@ export default class Pane extends View {
             .tooltip("Move under another pane")
             .on_click((_e, cx) => {
               cx.stop_propagation();
-              openOverlay({ mod: "my-menu", kind: "popup", width: 340, height: 280, props: { tab: "move-under", target: { terminal: p.terminal } } });
+              openOverlay({ mod: "my-menu", kind: "dialog", width: 480, height: 476, props: { tab: "move-under", target: { terminal: p.terminal } } });
             })
             .child(svg("mods/workspace-chrome/terminal.svg").size(14)),
         ))

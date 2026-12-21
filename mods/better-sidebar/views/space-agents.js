@@ -1,3 +1,4 @@
+import { compactAgent } from "./agent-tree.js";
 // Agents drawn inside the spaces list: each space's agents under its row, their
 // sub-agents nested below on tree lines. Shares its look with views/agents.js.
 import { div } from "gpui-kit";
@@ -6,7 +7,7 @@ import { agents, terminals, focused, spaces, run, shared, setShared, layout } fr
 import { findNode } from "./find-node.js";
 import { nextInlineAgents } from "./toggle-agents.js";
 import { TEXT, Icon } from "./ui.js";
-import { kidStatus, duration, icon, statusMark, agentTreeForRender } from "./agents.js";
+import { renameSession, kidStatus, duration, icon, statusMark, agentTreeForRender } from "./agents.js";
 import { derivedStatus, mostUrgent, idleSinceMs, DEFAULT_SLEEP_AFTER_MS } from "./agent-sleep.js";
 import { agentTrees } from "./agent-tree.js";
 import { agentTitleContext, agentTooltip, resolveAgentTitle } from "./agent-title.js";
@@ -34,7 +35,7 @@ export function readAgents(view) {
     topLevel.push(a);
     bySpace.set(a.space, [...(bySpace.get(a.space) ?? []), a]);
   }
-  return { listed, status, bySpace, byAddress, topLevel, tree, paneOf: new Map(listed.map((a) => [a.address, a.pane])) };
+  return { names: snapshot?.names, listed, status, bySpace, byAddress, topLevel, tree, paneOf: new Map(listed.map((a) => [a.address, a.pane])) };
 }
 
 // Counts for a set of spaces: agents, sub-agents, how many need you, the most urgent state.
@@ -112,27 +113,49 @@ export class SpaceAgents {
     localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
+  // Empty spaces compact too. Use the same clock and child activity as the agent rows.
+  quiet(spaceId) {
+    return (this.view.bySpace.get(spaceId) ?? []).every(a =>
+      compactAgent(this.shownStatus(a, this.view.tree(a.address)), this.view.tree(a.address)));
+  }
+
   has(spaceId) {
     return (this.view?.bySpace.get(spaceId)?.length ?? 0) > 0;
+  }
+
+  grouped(spaceId) {
+    const active = [], sleeping = [];
+    for (const a of this.view.bySpace.get(spaceId) ?? []) {
+      const subs = this.view.tree(a.address);
+      const shown = this.shownStatus(a, subs);
+      (compactAgent(shown, subs) ? sleeping : active).push({ a, subs, shown });
+    }
+    return { active, sleeping };
   }
 
   // agent.next / agent.prev follow the order drawn here.
   order(spaceIds) {
     const out = [];
-    for (const id of spaceIds)
-      for (const a of this.view.bySpace.get(id) ?? [])
-        out.push(a.address, ...this.view.tree(a.address).map((s) => s.t.address).filter((x) => this.view.status.has(x)));
+    for (const id of spaceIds) {
+      const { active, sleeping } = this.grouped(id);
+      for (const { a, subs } of [...active, ...sleeping])
+        out.push(a.address, ...subs.map((s) => s.t.address).filter((x) => this.view.status.has(x)));
+    }
     return out;
   }
 
-  // The rows under a space; `indent` lines them up with the space's name.
   rows(spaceId, t, indent) {
-    return (this.view.bySpace.get(spaceId) ?? []).flatMap((a) => {
-      const subs = this.view.tree(a.address);
-      const row = this.agentRow(a, subs, t, indent);
+    const { active, sleeping } = this.grouped(spaceId);
+    const rows = active.flatMap(({ a, subs, shown }) => {
+      const row = this.agentRow(a, subs, t, indent, shown);
       if (this.folded.has(a.address)) return [row];
       return [row, ...subs.map((s) => this.subRow(s, t, indent + 6))];
     });
+    if (sleeping.length) {
+      rows.push(h_flex().w_full().flex_none().flex_wrap().pl(indent).pr(8).py(2).gap(4)
+        .children(sleeping.map(({ a, subs, shown }) => this.agentRow(a, subs, t, indent, shown))));
+    }
+    return rows;
   }
 
   // A folded space's line: "2 agents · 3 sub" and the most urgent state.
@@ -168,29 +191,25 @@ export class SpaceAgents {
     else run("terminal.peek", { terminal: addr });
   }
 
-  agentRow(a, subs, t, indent) {
+  agentRow(a, subs, t, indent, shown) {
     const pic = icon(a.program, 14, t.foreground);
-    const when = idleSinceMs(a.since, this.changed[a.address]?.at, this.tabChangedAt?.get(a.tab));
-    const shown = this.shownStatus(a, subs);
-    const color = a.focused ? t.foreground : shown === "sleep" ? t.dim : shown === "idle" ? t.muted : t.foreground;
     const ctx = this.titleContext(a);
-    const name = resolveAgentTitle(a, ctx) ?? (a.program?.name || (ctx.tabName ?? a.tab_name) || "");
-    return h_flex()
-      .id(`sa-${a.address}`)
-      .h(26)
-      .flex_none()
-      .pl(indent)
-      .pr(8)
-      .gap(8)
-      .items_center()
-      .rounded(7)
-      .cursor_pointer()
-      .when(a.focused, (el) => el.bg(t.raised))
+    const tooltip = `${a.address}\n${agentTooltip(a, ctx)}`;
+    const row = h_flex().id(`sa-${a.address}`).flex_none().items_center().rounded(7).cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .tooltip(agentTooltip(a, ctx))
       .on_hover((on) => { if (on) dismissHoverCard(); })
-      .on_click(() => run("pane.focus", { pane: a.pane }))
-      .when(Boolean(pic), (el) => el.child(shown === "sleep" ? div().flex_none().opacity(0.62).child(pic) : pic))
+      .on_mouse_down("right", (_e, cx) => renameSession(a.address, cx))
+      .on_click(() => run("pane.focus", { pane: a.pane }));
+    if (compactAgent(shown, subs)) {
+      return row.size(24).justify_center().bg(t.raised).tooltip(`Sleep · ${tooltip}`)
+        .child(pic ? div().opacity(0.62).child(pic) : statusMark(t, shown));
+    }
+    const when = idleSinceMs(a.since, this.changed[a.address]?.at, this.tabChangedAt?.get(a.tab));
+    const color = !a.focused && shown === "idle" ? t.muted : t.foreground;
+    const name = this.view.names?.[a.address] ?? resolveAgentTitle(a, ctx) ?? (a.program?.name || (ctx.tabName ?? a.tab_name) || "");
+    return row.h(26).pl(indent).pr(8).gap(8).tooltip(tooltip)
+      .when(a.focused, (el) => el.bg(t.raised))
+      .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(color).child(name))
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
       .when(Boolean(when), (el) => el.child(div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(this.now - when))))
@@ -256,12 +275,16 @@ export class SpaceAgents {
       .when(on, (el) => el.bg(t.raised))
       .hover((x) => x.bg(t.hover))
       .on_hover((on) => { if (on) dismissHoverCard(); })
+      .on_mouse_down("right", (_e, cx) => renameSession(k.address, cx))
       .on_click(() => this.open(k.address))
       .children(s.lines.map((l) => this.line(l, t)))
       .when(Boolean(pic), (el) => el.child(div().flex_none().mr(7).opacity(0.85).child(pic)))
       .child(div().flex_1().min_w(0).truncate().text_size(TEXT.small)
         .text_color(on || st === "blocked" ? t.foreground : t.muted)
         .child(k.name || k.template || k.program?.name || k.address))
+      .tooltip(`${k.address} · ${k.parent}`)
+      .when(Boolean(k.name || k.template || k.program?.name), el => el.child(
+        div().flex_none().mx(5).text_size(11).text_color(t.dim).child(k.address.split("/").pop())))
       .child(statusMark(t, st));
   }
 

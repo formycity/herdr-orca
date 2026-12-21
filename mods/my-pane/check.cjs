@@ -54,6 +54,7 @@ const env = {
   image: element,
   theme: () => new Proxy({}, { get: () => "#000" }),
   panes: () => paneList,
+  terminals: () => [],
   spaces: () => spaceList,
   machines: () => machineList,
   props: () => currentProps,

@@ -6,6 +6,7 @@ import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
   agents,
+  openOverlay,
   terminals,
   panes,
   focused,
@@ -58,13 +59,22 @@ import { loadSidebarSettings, sleepAfterFrom } from "./sidebar-settings.js";
 
 export { RANK };
 
+export function renameSession(address, cx) {
+  cx.stop_propagation();
+  dismissHoverCard();
+  openOverlay({ mod: "my-menu", kind: "dialog", width: 400, height: 174,
+    props: { tab: "session-name", target: { terminal: address } } });
+}
+
 export const ADOPT_KEY = "better-sidebar.adopted";
 
 export const agentTreeForRender = renderBatch(() => {
-  const raw = terminals();
-  const shown = new Set(panes().map((p) => p.terminal).filter(Boolean));
+  const names = shared("better-sidebar.session-names");
+  const raw = terminals().map(t => names?.[t.address] ? { ...t, name: names[t.address] } : t);
+  const paneOf = new Map(panes().filter(p => p.terminal).map(p => [p.terminal, p.pane]));
+  const shown = new Set(paneOf.keys());
   const all = applyAdopted(raw, shared(ADOPT_KEY), shown);
-  return { all, tree: agentTrees(all) };
+  return { all, tree: agentTrees(all), names, paneOf };
 });
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
@@ -447,6 +457,7 @@ export class Agents {
       .text_size(12.5)
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
+      .on_mouse_down("right", (_e, cx) => renameSession(k.address, cx))
       .on_click(() => this.peek(k.address))
       .children(
         s.lines.map((l) =>
@@ -469,6 +480,9 @@ export class Agents {
           .text_color(on ? t.foreground : t.muted)
           .child(k.name || k.template || k.program?.name || k.address),
       )
+      .tooltip(`${k.address} · ${k.parent}`)
+      .when(Boolean(k.name || k.template || k.program?.name), el => el.child(
+        div().flex_none().mx(5).text_size(11).text_color(t.dim).child(k.address.split("/").pop())))
       .child(this.status(t, { status: st }, compact));
   }
 
@@ -565,7 +579,7 @@ export class Agents {
   // Everything one render needs: the agents in order, in their groups.
   readView(collapsed) {
     const sort = sortOf();
-    const { all, tree } = agentTreeForRender("agents");
+    const { all, tree, names } = agentTreeForRender("agents");
     const now = Date.now();
     this.now = now;
     const listedAgents = agents();
@@ -619,7 +633,7 @@ export class Agents {
           );
     // Folder rows pull their members together: the list, and next-agent keys, follow what is drawn.
     const list = groups.flatMap((g) => (g.entries ? entryAgents(g.entries) : g.members));
-    const titles = new Map(list.map((a) => [a.address, resolveAgentTitle(a, titleContext(a))]));
+    const titles = new Map(list.map((a) => [a.address, names?.[a.address] || resolveAgentTitle(a, titleContext(a))]));
     return {
       sort,
       tree,
@@ -783,6 +797,7 @@ export class Agents {
       .items_center()
       .gap(4)
       .hover((s) => s.bg(t.hover))
+      .on_mouse_down("right", (_e, cx) => renameSession(a.address, cx))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .child(
         div()
@@ -907,12 +922,13 @@ export class Agents {
       .when(a.focused, (el) => el.bg(t.selected))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .tooltip(agentTooltip(a, view.titleContext(a)))
+      .tooltip(`${a.address} · ${a.tab_name || ""}\n${agentTooltip(a, view.titleContext(a))}`)
       .on_hover((on, cx) => {
         if (on) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
         cx.notify();
       })
+      .on_mouse_down("right", (_e, cx) => renameSession(a.address, cx))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
       .child(this.agentName(a, view, t, folder, this.displayStatus(a), tag))

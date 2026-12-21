@@ -287,7 +287,9 @@ export default class Tabs extends View {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    // Only panels the side panel has: Issues and Automations are popups now (sidebar-nav).
+    const popupButton = (mod, label, icon) =>
+      button(`nav-${mod}`, svg(`mods/sidebar-nav/${icon}.svg`).size(15), () => run("mod.open", { name: mod }))
+        .role("button").accessibility_label(label).tooltip(label).cursor_pointer().text_color(t.muted);
     const enabled = (shared("workspace.panels") ?? ["files", "changes"]).filter(id => body?.children?.some(c => c.id === id));
     this.syncPanel(space, panel, body, enabled);
     const panelButton = (id, label, icon) => {
@@ -311,6 +313,8 @@ export default class Tabs extends View {
       .when(Boolean(mark), el => el.child(mark))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })))
+      .child(popupButton("automations", "Automations", "automations"))
+      .child(popupButton("better-config", "Mod settings", "settings"))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/my-tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
