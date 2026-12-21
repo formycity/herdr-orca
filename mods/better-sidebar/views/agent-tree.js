@@ -62,14 +62,27 @@ export function compactAgent(status, subs) {
 
 // The machine a terminal runs on: the address prefix (`vps/t7`), or null for this computer.
 export function terminalMachine(address) {
-  return typeof address === "string" && address.includes("/") ? address.split("/")[0] : null;
+  if (typeof address !== "string") return null;
+  const slash = address.indexOf("/");
+  return slash > 0 ? address.slice(0, slash) : null;
 }
 
 // A sub-agent whose machine differs from its workspace's (null = this computer).
 // Returns the sub-agent's machine label, or null when both run on the same machine.
 export function foreignMachine(address, workspaceMachine) {
   const machine = terminalMachine(address);
-  const host = workspaceMachine ?? null;
+  const host = typeof workspaceMachine === "string" && workspaceMachine ? workspaceMachine : null;
   if (machine === host) return null;
   return machine ?? "local";
+}
+
+export function subMachineTooltip(foreign) {
+  return foreign === "local" ? "Sub-agent on this computer" : `Sub-agent on ${foreign}`;
+}
+
+export function subAgentTooltip(k, foreign) {
+  const label = k.name || k.template || k.program?.name;
+  const place = foreign ? (foreign === "local" ? "on this computer" : `on ${foreign}`) : null;
+  const meta = [k.address, k.parent, place].filter(Boolean).join(" · ");
+  return [label && label !== k.address ? label : null, meta].filter(Boolean).join("\n");
 }

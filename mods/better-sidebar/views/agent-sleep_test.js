@@ -14,6 +14,7 @@ import {
   sleepSectionFolded,
   readSectionFolds,
   initialSectionFolds,
+  sectionCount,
 } from "./agent-sleep.js";
 
 function equal(actual, expected) {
@@ -127,4 +128,25 @@ Deno.test("Sleep starts folded, and a saved choice wins", () => {
   equal(readSectionFolds(store("not json")), {});
   equal(readSectionFolds(store("[1]")), {});
   equal(readSectionFolds({ getItem: () => { throw new Error("blocked"); } }), {});
+});
+
+const countSection = (members, status) => sectionCount(members, status, (a) => a.status, (a) => a.children);
+
+Deno.test("Working counts matching parents and children independently", () => {
+  const busy = { status: "working", children: ["working", "idle", "working"] };
+  const quiet = { status: "idle", children: ["working"] };
+  equal(countSection([busy], "working"), 3);
+  equal(countSection([quiet], "working"), 1);
+  equal(countSection([busy, quiet], "working"), 4);
+});
+
+Deno.test("Needs you counts only blocked parents and children", () => {
+  equal(countSection([{ status: "blocked", children: ["blocked", "working"] }], "blocked"), 2);
+});
+
+Deno.test("other sections and unmatched statuses keep the member count", () => {
+  const members = [{ status: "idle", children: ["idle", "idle", "done", "done", "done"] }];
+  for (const status of ["done", "idle", "sleep", null, "working", "blocked"]) {
+    equal(countSection(members, status), members.length);
+  }
 });

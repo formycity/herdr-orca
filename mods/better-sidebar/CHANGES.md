@@ -90,11 +90,18 @@ Modified files:
   (`shared("agents.group-folder-names")`, so the same name under different projects is one tag
   and a row keeps its project prefix), or neither. Picking one clears the other and stays on
   Priority; picking it again goes back to flat rows. Other sorts hide them. Agent order follows the drawn rows.
-- `views/agent-workspaces.js` and `views/agents.js`: inside a section (and inside a folder row),
-  agents of the same workspace gather under one clickable workspace line showing the shared prefix,
-  its count and most urgent state; its rows below drop the prefix and keep only the distinguishing
-  detail (title, else tab name). Folds are kept in `localStorage` (`agents.workspace-folds`), open by
-  default. Grouped-by-space sort and single-member workspaces stay inline.
+- `views/agent-workspaces.js`, `views/agent-sleep.js`, `views/agent-tree.js`, `views/ui.js`,
+  `views/agents.js` and `views/space-agents.js`: inside a section (and inside a folder row),
+  agents of the same workspace gather under one clickable workspace line matching folder rows
+  (stacked program icons, shared prefix, count with chevron; folded rows show newest duration,
+  most urgent state including sub-agents, and focus highlight). Folders whose members all belong
+  to one workspace merge directly onto the folder line (`folder / workspace`); mixed folders keep
+  single rows first and workspace groups below. When all members of a workspace group share one
+  remote machine, the borderless `MachineTag` lifts once to the group line while cross-machine
+  sub-agents keep their own server/monitor tag. `Working` and `Needs you` section headers count
+  matching sub-agents. Folds are kept defensively in `localStorage` (`agents.workspace-folds`),
+  open by default, and keyboard navigation order follows the drawn rows. Grouped-by-space sort
+  and single-member workspaces stay inline.
 - `git/pr-status.js`: finds each checkout's issue (git-config link, PR closing references,
   "Closes #N", or a branch number checked against GitHub) and carries it with the PRs.
 - `mod.json`: settings for this layout, including `agents.sleep_after` (default `24h`).

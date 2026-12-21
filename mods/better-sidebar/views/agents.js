@@ -26,14 +26,23 @@ import { findNode, hasSpacesView } from "./find-node.js";
 import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption, MachineTag } from "./ui.js";
 import { clampOffset, rowWindow, thumbGeometry } from "./row-window.js";
 import { renderBatch } from "./render-batch.js";
-import { agentTrees, applyAdopted, foreignMachine } from "./agent-tree.js";
-import { workspaceEntries } from "./agent-workspaces.js";
+import { agentTrees, applyAdopted, terminalMachine, foreignMachine, subAgentTooltip, subMachineTooltip } from "./agent-tree.js";
+import {
+  sharedMachine,
+  singleWorkspaceEntry,
+  groupWorkspacesAtEnd,
+  workspaceEntries,
+  gatherSectionEntries,
+  workspaceAgents,
+  readWorkspaceFolds,
+  writeWorkspaceFolds,
+  workspaceRowDetail,
+} from "./agent-workspaces.js";
 import { agentTitleContext, agentTooltip, cleanTitle, resolveAgentTitle } from "./agent-title.js";
 import {
   GROUP_KEY,
   NAME_KEY,
   folderEntries,
-  entryAgents,
   folderColor,
   resolveFolderColor,
   folderTint,
@@ -48,6 +57,7 @@ import {
   SLEEP_SECTION,
   DEFAULT_SLEEP_AFTER_MS,
   derivedStatus,
+  mostUrgent,
   agentSectionRank,
   groupRank,
   idleSinceMs,
@@ -55,6 +65,7 @@ import {
   readSectionFolds,
   writeSectionFolds,
   initialSectionFolds,
+  sectionCount,
 } from "./agent-sleep.js";
 import { loadSidebarSettings, sleepAfterFrom } from "./sidebar-settings.js";
 
@@ -204,6 +215,12 @@ function gatherGroups(list, groupOf, sortId) {
 }
 
 // An agent's status mark; compact: a ! for blocked where a header already says "Needs you".
+export function statusSlot(t, status, compact = false) {
+  return h_flex().flex_none().items_center().justify_center()
+    .when(compact || status !== "blocked", (el) => el.w(14))
+    .child(statusMark(t, status, compact));
+}
+
 export function statusMark(t, status, compact = false) {
   const a = { status };
   const color = t[a.status] ?? t.dim;
@@ -269,12 +286,7 @@ export class Agents {
     this.pins = JSON.parse(localStorage.getItem("pins") ?? "[]");
     this.folderFolds = readFolds(localStorage);
     // Workspace groups inside a section: folded keys, open by default.
-    try {
-      const raw = JSON.parse(localStorage.getItem("agents.workspace-folds") ?? "[]");
-      this.workspaceFolds = new Set(Array.isArray(raw) ? raw.filter((k) => typeof k === "string") : []);
-    } catch {
-      this.workspaceFolds = new Set();
-    }
+    this.workspaceFolds = readWorkspaceFolds(localStorage);
     if (!checking()) {
       this.loadSleepAfter(cx);
       // Also the moment an Idle row crosses the sleep threshold.
@@ -464,6 +476,7 @@ export class Agents {
       .gap(0)
       .items_center()
       .text_size(12.5)
+      .cursor_pointer()
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
       .on_mouse_down("right", (_e, cx) => renameSession(k.address, cx))
@@ -485,15 +498,16 @@ export class Agents {
       .child(
         div()
           .flex_1()
+          .min_w(0)
           .truncate()
-          .text_color(on ? t.foreground : t.muted)
+          .text_color(on || st === "blocked" ? t.foreground : t.muted)
           .child(k.name || k.template || k.program?.name || k.address),
       )
-      .tooltip(`${k.address} · ${k.parent}${foreign ? ` · on ${foreign}` : ""}`)
-      .when(Boolean(foreign), (el) => el.child(div().flex_none().ml(5).child(MachineTag(foreign))))
-      .when(Boolean(k.name || k.template || k.program?.name), el => el.child(
-        div().flex_none().mx(5).text_size(11).text_color(t.dim).child(k.address.split("/").pop())))
-      .child(this.status(t, { status: st }, compact));
+      .tooltip(subAgentTooltip(k, foreign))
+      .when(Boolean(foreign), (el) => el.child(div().flex_none().ml(5).child(MachineTag(foreign, subMachineTooltip(foreign)))))
+      .when(Boolean(k.name || k.template || k.program?.name), (el) => el.child(
+        div().flex_none().ml(5).text_size(11).text_color(t.dim).child(k.address.split("/").pop())))
+      .child(statusSlot(t, st, compact).ml(5));
   }
 
   status(t, a, compact = false) {
@@ -632,19 +646,47 @@ export class Agents {
     const groupOf = grouping(sort.id, prefixTitle, spaceName);
     const rest = groupOf ? gatherGroups(unpinned, groupOf, sort.id) : unpinned;
     const groups = this.makeGroups(pinned, rest, groupOf, byPriority, urgency);
-    if (byPriority && !collapsed && groupsFolders())
-      for (const group of groups)
-        if (group.id !== "pinned")
-          group.entries = folderEntries(
-            group.members,
-            group.id,
-            folderPaths,
-            (a) => this.since(a),
-            this.folderFolds,
-            groupsFolderNames(),
-          );
-    // Folder rows pull their members together: the list, and next-agent keys, follow what is drawn.
-    const list = groups.flatMap((g) => (g.entries ? entryAgents(g.entries) : g.members));
+    const labelFor = (a, folder = null, tag = null) => {
+      const namesSpace = sort.id !== "grouped" || this.pins.includes(a.address);
+      if (!namesSpace) return "";
+      return stripFolder(spaceName(a, a.space_name || ""), folder, tag) || "";
+    };
+    if (byPriority && !collapsed && groupsFolders()) {
+      for (const group of groups) {
+        if (group.id === "pinned") {
+          group.workspaceEntries = workspaceEntries(group.members, (a) => labelFor(a));
+          continue;
+        }
+        const foldedEntries = folderEntries(
+          group.members,
+          group.id,
+          folderPaths,
+          (a) => this.since(a),
+          this.folderFolds,
+          groupsFolderNames(),
+        );
+        for (const entry of foldedEntries) {
+          if (entry.kind !== "folder") continue;
+          const tag = entry.byName ? entry.path : null;
+          const folderOf = (a) => (entry.byName ? (folderPaths[a.space] ?? entry.path) : entry.path);
+          entry.workspaceEntries = groupWorkspacesAtEnd(workspaceEntries(entry.members, (a) => labelFor(a, folderOf(a), tag)));
+          entry.members = workspaceAgents(entry.workspaceEntries);
+        }
+        group.entries = gatherSectionEntries(foldedEntries, (a) => labelFor(a));
+      }
+    } else if (!collapsed) {
+      for (const group of groups) {
+        group.workspaceEntries = workspaceEntries(group.members, (a) => labelFor(a));
+      }
+    }
+    // Folder and workspace rows pull their members together: the list, and next-agent keys, follow what is drawn.
+    const list = groups.flatMap((g) =>
+      g.entries
+        ? workspaceAgents(g.entries)
+        : g.workspaceEntries
+          ? workspaceAgents(g.workspaceEntries)
+          : g.members,
+    );
     const titles = new Map(list.map((a) => [a.address, names?.[a.address] || resolveAgentTitle(a, titleContext(a))]));
     return {
       sort,
@@ -725,11 +767,12 @@ export class Agents {
 
   emptyMessage(t) {
     return div()
-      .px(12)
+      .px(16)
+      .py(8)
       .text_size(TEXT.small)
       .text_color(t.dim)
       .child(
-        "No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.",
+        "No active agents. Running agents appear here when they report status; agents inside tmux may not.",
       );
   }
 
@@ -750,17 +793,9 @@ export class Agents {
       );
   }
 
-  // The workspace label a row would show as its prefix, or "" when the row
-  // shows only its detail (grouped by space) or has no workspace name.
-  workspaceLabel(a, view, folder, tag) {
-    const namesSpace = view.sort.id !== "grouped" || this.pins.includes(a.address);
-    if (!namesSpace) return "";
-    return stripFolder(view.spaceName(a, a.space_name || ""), folder, tag) || "";
-  }
-
   toggleWorkspaceFold(key, cx) {
     if (!this.workspaceFolds.delete(key)) this.workspaceFolds.add(key);
-    localStorage.setItem("agents.workspace-folds", JSON.stringify([...this.workspaceFolds]));
+    writeWorkspaceFolds(localStorage, this.workspaceFolds);
     cx.notify();
   }
 
@@ -768,94 +803,130 @@ export class Agents {
     if (view.collapsed) return view.list.map((agent, index) => ({ height: 26, draw: () => this.railRow(agent, index, t) }));
     const rows = [];
     for (const [index, group] of view.groups.entries()) {
-      rows.push({ height: SIZE.group + (index > 0 ? 4 : 0), draw: () => this.groupHeader(group, index, view, t) });
+      rows.push({ height: SIZE.group + (index > 0 ? 6 : 0), draw: () => this.groupHeader(group, index, view, t) });
       if (this.folded.has(group.id)) continue;
-      const agentRows = (agent, folder, tag = null, detailOnly = false, extra = 0) => {
+      const pushRow = (height, topGap, draw) => {
+        rows.push({
+          height: height + topGap,
+          draw: topGap ? () => div().flex_none().pt(topGap).child(draw()) : draw,
+        });
+      };
+      const agentRows = (agent, folder, tag = null, detailOnly = false, extra = 0, hideMachine = false, topGap = 0) => {
         const subs = view.tree(agent.address);
-        rows.push({ height: 30, draw: () => this.agentRow(agent, subs, view, t, folder, tag, detailOnly, extra) });
+        pushRow(30, topGap, () => this.agentRow(agent, subs, view, t, folder, tag, detailOnly, extra, hideMachine));
         if (this.folded.has(agent.address)) return;
         for (const sub of subs)
           rows.push({ height: 26, draw: () => this.subRow(t, sub, view.shown, view.byPriority, Boolean(folder), view.workspaceMachineOf(agent), extra) });
       };
       // Same workspace, same prefix: gather those rows under one workspace line,
       // so each row keeps only the part that tells it apart.
-      const workspaceRows = (members, folderOf, tag, keyPrefix) => {
-        const labelOf = (a) => this.workspaceLabel(a, view, folderOf(a), tag);
-        for (const entry of workspaceEntries(members, labelOf)) {
+      const drawEntries = (entries, folderOf, tag, keyPrefix) => {
+        let previousExpanded = false;
+        for (const [i, entry] of entries.entries()) {
+          const topGap = i > 0 && (entry.kind !== "agent" || previousExpanded) ? 4 : 0;
           if (entry.kind === "agent") {
-            const folder = folderOf(entry.agent);
-            agentRows(entry.agent, folder, tag);
+            previousExpanded = false;
+            agentRows(entry.agent, folderOf(entry.agent), tag, false, 0, false, topGap);
+            continue;
+          }
+          if (entry.kind === "folder") {
+            previousExpanded = !entry.folded;
+            const sole = singleWorkspaceEntry(entry.workspaceEntries);
+            const shared = sole && sharedMachine(sole.members, (a) => terminalMachine(a.address));
+            pushRow(30, topGap, () => this.folderRow(entry, group, view, t, sole, shared));
+            if (entry.folded) continue;
+            const folderTag = entry.byName ? entry.path : null;
+            const innerFolderOf = (a) => (entry.byName ? (view.folderPaths?.[a.space] ?? entry.path) : entry.path);
+            if (sole) {
+              for (const agent of sole.members) agentRows(agent, innerFolderOf(agent), folderTag, true, 0, Boolean(shared));
+            } else {
+              drawEntries(entry.workspaceEntries, innerFolderOf, folderTag, entry.key);
+            }
             continue;
           }
           const key = `${keyPrefix}|${entry.label}`;
           const folded = this.workspaceFolds.has(key);
-          rows.push({ height: 26, draw: () => this.workspaceRow(entry, key, view, t, folderOf(entry.members[0]), folded) });
+          previousExpanded = !folded;
+          const shared = sharedMachine(entry.members, (a) => terminalMachine(a.address));
+          pushRow(30, topGap, () => this.workspaceRow(entry, key, view, t, folderOf(entry.members[0]), folded, shared));
           if (folded) continue;
-          for (const agent of entry.members) agentRows(agent, folderOf(agent), tag, true, 12);
+          for (const agent of entry.members) agentRows(agent, folderOf(agent), tag, true, 16, Boolean(shared));
         }
       };
-      if (!group.entries) {
-        workspaceRows(group.members, () => null, null, group.id);
-        continue;
-      }
-      for (const entry of group.entries) {
-        if (entry.kind === "agent") {
-          agentRows(entry.agent, null);
-          continue;
-        }
-        rows.push({ height: 30, draw: () => this.folderRow(entry, group, view, t) });
-        if (entry.folded) continue;
-        const tag = entry.byName ? entry.path : null;
-        const folderOf = (a) => entry.byName ? (view.folderPaths?.[a.space] ?? entry.path) : entry.path;
-        workspaceRows(entry.members, folderOf, tag, entry.key);
-      }
+      drawEntries(group.entries ?? group.workspaceEntries, () => null, null, group.id);
     }
     return rows;
   }
 
   // A workspace line inside a section: the shared prefix once, with its count
   // and most urgent state; its rows below drop the prefix.
-  workspaceRow(entry, key, view, t, folder, folded) {
-    const statuses = entry.members.map((a) => this.displayStatus(a));
-    const top = statuses.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
-    const color = top === "sleep" ? t.dim : top === "idle" ? t.muted : t.foreground;
+  workspaceRow(entry, key, view, t, folder, folded, shared) {
+    const top = mostUrgent(entry.members.flatMap((a) => [this.displayStatus(a), ...this.childStatuses(a)]));
+    const newest = folded ? Math.max(...entry.members.map((a) => this.since(a))) : 0;
+    const holdsFocus = folded && entry.members.some(
+      (a) => a.focused || (view.shown && view.tree(a.address).some((s) => s.t.address === view.shown)),
+    );
+    const color = holdsFocus ? t.foreground : top === "sleep" ? t.dim : top === "idle" ? t.muted : t.foreground;
+    const fullLabel = view.spaceName(entry.members[0]) || entry.label;
+    const blocked = entry.members.reduce(
+      (n, a) => n + (this.displayStatus(a) === "blocked" || this.childStatuses(a).includes("blocked") ? 1 : 0),
+      0,
+    );
+    const tip = [
+      fullLabel,
+      `${entry.members.length} agent${entry.members.length === 1 ? "" : "s"}`,
+      folded && blocked > 0 ? `${blocked} need${blocked === 1 ? "s" : ""} you` : null,
+    ].filter(Boolean).join(" · ");
     return h_flex()
       .id(`agw-${key}`)
-      .h(26)
+      .h(30)
       .flex_none()
-      .pl(folder ? 28 : 12)
+      .pl(folder ? 24 : 8)
       .pr(8)
-      .gap(6)
+      .gap(9)
       .items_center()
-      .rounded(7)
+      .rounded(8)
       .cursor_pointer()
+      .when(holdsFocus, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
-      .tooltip(`${entry.label} · ${entry.members.length} agent${entry.members.length === 1 ? "" : "s"}`)
+      .tooltip(tip)
       .on_click((_e, cx) => {
         cx.stop_propagation();
         this.toggleWorkspaceFold(key, cx);
       })
-      .child(Icon(folded ? "chevron-right" : "chevron-down", 11).text_color(t.dim))
-      .child(div().min_w(0).flex_1().truncate().text_size(TEXT.small).font_medium().text_color(color).child(entry.label))
+      .child(this.folderIcons(entry.members, holdsFocus ? t.selected : t.chrome, t))
       .child(
-        div().flex_none().px(5).rounded(6).bg(t.hover).text_size(TEXT.badge).text_color(t.muted)
-          .child(String(entry.members.length)),
+        h_flex()
+          .flex_1()
+          .min_w(0)
+          .gap(5)
+          .items_center()
+          .child(div().min_w(0).truncate().text_size(TEXT.body).text_color(color).child(entry.label))
+          .child(
+            h_flex().flex_none().gap(2).items_center().text_size(TEXT.caption).text_color(t.dim)
+              .child(String(entry.members.length))
+              .child(Icon(folded ? "chevron-right" : "chevron-down", 10).text_color(t.dim)),
+          ),
       )
-      .child(statusMark(t, top, true));
+      .when(folded || Boolean(shared), (el) => el.child(
+        h_flex().flex_none().items_center().gap(5)
+          .when(Boolean(shared), (meta) => meta.child(MachineTag(shared)))
+          .when(folded && newest > 0, (meta) => meta.child(
+            div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(view.now - newest)),
+          ))
+          .when(folded, (meta) => meta.child(statusSlot(t, top, true))),
+      ));
   }
 
   // Folded, a group's header also says its most urgent state.
   groupHeader(group, index, view, t) {
     const folded = this.folded.has(group.id);
-    const top = group.members.reduce(
-      (most, a) => ((RANK[a.status] ?? 0) > (RANK[most] ?? 0) ? a.status : most),
-      null,
-    );
-    const showTop = folded && !view.byPriority && top && top !== "idle";
+    const top = mostUrgent(group.members.map((a) => this.displayStatus(a)));
+    const showTop = folded && !view.byPriority && top && top !== "idle" && top !== "sleep";
     return GroupHeader({
       id: group.id,
       label: group.label,
-      count: group.members.length,
+      count: sectionCount(group.members, group.status, (a) => this.displayStatus(a), (a) => this.childStatuses(a)),
       labelColor: t[group.status],
       folded,
       divided: index > 0,
@@ -917,7 +988,7 @@ export class Agents {
     return stack;
   }
 
-  folderRow(entry, group, view, t) {
+  folderRow(entry, group, view, t, soleWorkspace, shared) {
     const color = resolveFolderColor(folderColor(view.folderGroups, entry.path, entry.byName), t);
     const tint = color === t.muted ? null : folderTint(color);
     const holdsFocus = entry.folded && entry.members.some(
@@ -956,36 +1027,38 @@ export class Agents {
               .text_color(tint ? color : nameColor)
               .child(entry.path),
           )
+          .when(Boolean(soleWorkspace), (el) => el.child(
+            div().min_w(0).truncate().text_size(TEXT.small).text_color(t.muted).child(`/ ${soleWorkspace.label}`),
+          ))
           .child(
-            h_flex()
-              .flex_none()
-              .h(16)
-              .px(5)
-              .gap(2)
-              .items_center()
-              .rounded(8)
-              .bg(t.hover)
-              .text_size(TEXT.badge)
-              .text_color(t.muted)
+            h_flex().flex_none().gap(2).items_center().text_size(TEXT.caption).text_color(t.dim)
               .child(String(entry.members.length))
               .child(Icon(entry.folded ? "chevron-right" : "chevron-down", 10).text_color(t.dim)),
           ),
       )
       .child(div().flex_1())
-      .when(Boolean(entry.since), (el) =>
-        el.child(
-          div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(view.now - entry.since)),
-        ),
-      )
-      .child(this.status(t, { status }, true));
+      .child(
+        h_flex().flex_none().items_center().gap(5)
+          .when(Boolean(shared), (el) => el.child(MachineTag(shared)))
+          .when(Boolean(entry.since), (el) => el.child(
+            div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(view.now - entry.since)),
+          ))
+          .child(statusSlot(t, status, true)),
+      );
   }
 
-  agentRow(a, subs, view, t, folder = null, tag = null, detailOnly = false, extra = 0) {
+  agentRow(a, subs, view, t, folder = null, tag = null, detailOnly = false, extra = 0, hideMachine = false) {
     const pic = icon(a.program, 16, t.foreground);
     const hovered = this.hovered === a.address;
     const when = this.since(a);
+    const status = this.displayStatus(a);
+    const compact = view.byPriority && !this.pins.includes(a.address);
     // An agent on another machine (`vps/t7`) says which.
-    const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
+    const machine = terminalMachine(a.address);
+    const tooltip = [
+      [a.address, a.tab_name].filter(Boolean).join(" · "),
+      agentTooltip(a, view.titleContext(a)),
+    ].filter(Boolean).join("\n");
     return h_flex()
       .id(`ag-${a.address}`)
       .pl(folder ? 24 + extra : 8 + extra)
@@ -994,11 +1067,11 @@ export class Agents {
       .flex_none()
       .rounded(8)
       .items_center()
-      .gap(9)
+      .gap(8)
       .when(a.focused, (el) => el.bg(t.selected))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .tooltip(`${a.address} · ${a.tab_name || ""}\n${agentTooltip(a, view.titleContext(a))}`)
+      .tooltip(tooltip)
       .on_hover((on, cx) => {
         if (on) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -1007,20 +1080,17 @@ export class Agents {
       .on_mouse_down("right", (_e, cx) => renameSession(a.address, cx))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
-      .child(this.agentName(a, view, t, folder, this.displayStatus(a), tag, detailOnly))
-      .when(Boolean(machine), (el) => el.child(MachineTag(machine)))
-      .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
-      .when(hovered, (el) => el.child(this.pinButton(a, t)))
-      .when(!hovered && Boolean(when), (el) =>
-        el.child(
-          div()
-            .flex_none()
-            .text_size(TEXT.caption)
-            .text_color(t.dim)
-            .child(duration(view.now - when)),
-        ),
-      )
-      .child(this.status(t, { status: this.displayStatus(a) }, view.byPriority && !this.pins.includes(a.address)));
+      .child(this.agentName(a, view, t, folder, status, tag, detailOnly))
+      .child(
+        h_flex().flex_none().items_center().gap(5)
+          .when(!hideMachine && Boolean(machine), (el) => el.child(MachineTag(machine)))
+          .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
+          .when(hovered, (el) => el.child(this.pinButton(a, t)))
+          .when(!hovered && Boolean(when), (el) => el.child(
+            div().flex_none().text_size(TEXT.caption).text_color(t.dim).child(duration(view.now - when)),
+          ))
+          .child(statusSlot(t, status, compact)),
+      );
   }
 
   // With sub-agents, clicking the icon folds them.
@@ -1042,20 +1112,25 @@ export class Agents {
     const more = view.details.get(a.address);
     const fallback = a.program?.name || (view.titleContext(a).tabName ?? a.tab_name) || "";
     const namesSpace = view.sort.id !== "grouped" || this.pins.includes(a.address);
+    const color = a.focused ? t.foreground : shown === "sleep" ? t.dim : shown === "idle" ? t.muted : t.foreground;
     // Under a workspace line the prefix is already above: the row shows its
     // distinguishing detail, else its tab name or program.
     if (detailOnly) {
-      const extra = more ?? (view.titleContext(a).tabName ?? a.tab_name) ?? fallback;
+      const extra = workspaceRowDetail({
+        detail: more,
+        tabName: view.titleContext(a).tabName ?? a.tab_name,
+        programName: a.program?.name,
+        address: a.address,
+      });
       return h_flex()
         .flex_1()
         .min_w(0)
         .items_center()
-        .child(div().min_w(0).flex_1().truncate().text_size(TEXT.small).text_color(t.muted).child(extra));
+        .child(div().min_w(0).flex_1().truncate().text_size(TEXT.small).text_color(color).child(extra));
     }
     const name = namesSpace
       ? stripFolder(view.spaceName(a, a.space_name || more || fallback), folder, tag)
       : (more ?? fallback);
-    const color = a.focused ? t.foreground : shown === "sleep" ? t.dim : shown === "idle" ? t.muted : t.foreground;
     return h_flex()
       .flex_1()
       .min_w(0)
@@ -1076,8 +1151,7 @@ export class Agents {
 
   // The fold chevron; folded, the count too, colored by the most urgent one.
   foldButton(a, subs, t) {
-    const statuses = subs.map((s) => kidStatus(s.t, this.listed));
-    const top = statuses.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
+    const top = mostUrgent(subs.map((s) => kidStatus(s.t, this.listed)));
     const open = !this.folded.has(a.address);
     return div()
       .id(`fold-${a.address}`)

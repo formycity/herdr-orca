@@ -141,3 +141,15 @@ export function initialSectionFolds(saved) {
   if (sleepSectionFolded(saved?.[SLEEP_SECTION])) folded.add(SLEEP_SECTION);
   return folded;
 }
+
+export function sectionCount(members, sectionStatus, ownStatusOf, childStatusesOf) {
+  if (sectionStatus !== "working" && sectionStatus !== "blocked") return members.length;
+  let count = 0;
+  for (const member of members) {
+    if (ownStatusOf(member) === sectionStatus) count++;
+    for (const status of childStatusesOf(member)) {
+      if (status === sectionStatus) count++;
+    }
+  }
+  return count || members.length;
+}

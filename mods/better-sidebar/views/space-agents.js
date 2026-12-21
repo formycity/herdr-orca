@@ -7,9 +7,9 @@ import { agents, terminals, focused, spaces, run, shared, setShared, layout } fr
 import { findNode } from "./find-node.js";
 import { nextInlineAgents } from "./toggle-agents.js";
 import { TEXT, Icon, MachineTag } from "./ui.js";
-import { renameSession, kidStatus, duration, icon, statusMark, agentTreeForRender } from "./agents.js";
+import { renameSession, kidStatus, duration, icon, statusMark, statusSlot, agentTreeForRender } from "./agents.js";
 import { derivedStatus, mostUrgent, idleSinceMs, DEFAULT_SLEEP_AFTER_MS } from "./agent-sleep.js";
-import { agentTrees, foreignMachine } from "./agent-tree.js";
+import { agentTrees, foreignMachine, subAgentTooltip, subMachineTooltip } from "./agent-tree.js";
 import { agentTitleContext, agentTooltip, resolveAgentTitle } from "./agent-title.js";
 import { dismissHoverCard } from "./card.js";
 
@@ -92,6 +92,7 @@ export class SpaceAgents {
     this.view = readAgents("spaces");
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
     this.shown = focused()?.agent;
+    this.spaceMachines = new Map(spaceList.map((sp) => [sp.id, sp.machine ?? null]));
     const folderPaths = shared("better-sidebar.space-folder-paths") ?? {};
     this.titleContext = agentTitleContext(spaceList, this.view.byAddress, this.view.topLevel, folderPaths);
     const now = (this.now = Date.now());
@@ -146,7 +147,7 @@ export class SpaceAgents {
 
   rows(spaceId, t, indent) {
     const { active, sleeping } = this.grouped(spaceId);
-    const workspaceMachine = spaces().find((sp) => sp.id === spaceId)?.machine ?? null;
+    const workspaceMachine = this.spaceMachines?.get(spaceId) ?? null;
     const rows = active.flatMap(({ a, subs, shown }) => {
       const row = this.agentRow(a, subs, t, indent, shown);
       if (this.folded.has(a.address)) return [row];
@@ -195,7 +196,7 @@ export class SpaceAgents {
   agentRow(a, subs, t, indent, shown) {
     const pic = icon(a.program, 14, t.foreground);
     const ctx = this.titleContext(a);
-    const tooltip = `${a.address}\n${agentTooltip(a, ctx)}`;
+    const tooltip = [a.address, agentTooltip(a, ctx)].filter(Boolean).join("\n");
     const row = h_flex().id(`sa-${a.address}`).flex_none().items_center().rounded(7).cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_hover((on) => { if (on) dismissHoverCard(); })
@@ -284,11 +285,11 @@ export class SpaceAgents {
       .child(div().flex_1().min_w(0).truncate().text_size(TEXT.small)
         .text_color(on || st === "blocked" ? t.foreground : t.muted)
         .child(k.name || k.template || k.program?.name || k.address))
-      .tooltip(`${k.address} · ${k.parent}${foreign ? ` · on ${foreign}` : ""}`)
-      .when(Boolean(foreign), (el) => el.child(div().flex_none().ml(5).child(MachineTag(foreign, `Sub-agent on ${foreign}`))))
-      .when(Boolean(k.name || k.template || k.program?.name), el => el.child(
-        div().flex_none().mx(5).text_size(11).text_color(t.dim).child(k.address.split("/").pop())))
-      .child(statusMark(t, st));
+      .tooltip(subAgentTooltip(k, foreign))
+      .when(Boolean(foreign), (el) => el.child(div().flex_none().ml(5).child(MachineTag(foreign, subMachineTooltip(foreign)))))
+      .when(Boolean(k.name || k.template || k.program?.name), (el) => el.child(
+        div().flex_none().ml(5).text_size(11).text_color(t.dim).child(k.address.split("/").pop())))
+      .child(statusSlot(t, st).ml(5));
   }
 
   // One tree column: │ runs through, ├ runs through with an elbow, └ ends in one.

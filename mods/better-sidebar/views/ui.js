@@ -25,35 +25,32 @@ export function Badge(text) {
   const t = theme();
   return div()
     .flex_none()
-    .px(5)
-    .py(1)
-    .rounded(RADIUS.small)
-    .border_1()
-    .border_color(t.border)
-    .text_size(TEXT.badge)
-    .text_color(t.muted)
+    .px(3)
+    .text_size(TEXT.caption)
+    .text_color(t.dim)
     .child(String(text));
 }
 
 // The one way a row names the machine it runs on (`vps`, or `local`), whether
 // it is a remote agent or a sub-agent away from its workspace's machine.
-export function MachineTag(label, tip = `On ${label}`) {
+export function MachineTag(label, tip) {
+  const text = String(label ?? "").trim();
+  const isLocal = text === "local";
+  const defaultTip = isLocal ? "On this computer" : `On ${text}`;
   const t = theme();
   return h_flex()
     .flex_none()
     .gap(3)
     .items_center()
-    .px(5)
-    .py(1)
+    .h(16)
+    .px(4)
     .rounded(RADIUS.small)
-    .border_1()
-    .border_color(t.accent)
-    .bg(t.accent + "1f")
+    .bg(t.accent + "14")
     .text_size(TEXT.badge)
     .text_color(t.accent)
-    .tooltip(tip)
-    .child(svg("mods/workspace-chrome/server.svg").size(10).flex_none())
-    .child(String(label));
+    .when(Boolean(tip ?? text), (el) => el.tooltip(tip ?? defaultTip))
+    .child(Icon(isLocal ? "monitor" : "server", 10).opacity(0.8))
+    .child(div().min_w(0).max_w(72).truncate().child(text));
 }
 
 export function IconButton({ id, icon, label, onClick, iconSize = 15, muted = false }) {
@@ -102,7 +99,7 @@ export function GroupHeader({
     .text_size(TEXT.caption)
     .text_color(t.muted)
     .cursor_pointer()
-    .when(divided, (el) => el.mt(4).border_t(1).border_color(t.border))
+    .when(divided, (el) => el.mt(6).border_t(1).border_color(t.border))
     .hover((s) => s.text_color(t.foreground))
     .on_click((_e, cx) => onClick(cx))
     .child(Icon(folded ? "chevron-right" : "chevron-down", 12).text_color(t.dim))
