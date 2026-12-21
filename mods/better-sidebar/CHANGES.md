@@ -90,6 +90,11 @@ Modified files:
   (`shared("agents.group-folder-names")`, so the same name under different projects is one tag
   and a row keeps its project prefix), or neither. Picking one clears the other and stays on
   Priority; picking it again goes back to flat rows. Other sorts hide them. Agent order follows the drawn rows.
+- `views/agent-workspaces.js` and `views/agents.js`: inside a section (and inside a folder row),
+  agents of the same workspace gather under one clickable workspace line showing the shared prefix,
+  its count and most urgent state; its rows below drop the prefix and keep only the distinguishing
+  detail (title, else tab name). Folds are kept in `localStorage` (`agents.workspace-folds`), open by
+  default. Grouped-by-space sort and single-member workspaces stay inline.
 - `git/pr-status.js`: finds each checkout's issue (git-config link, PR closing references,
   "Closes #N", or a branch number checked against GitHub) and carries it with the PRs.
 - `mod.json`: settings for this layout, including `agents.sleep_after` (default `24h`).

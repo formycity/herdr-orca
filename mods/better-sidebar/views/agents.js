@@ -27,6 +27,7 @@ import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption,
 import { clampOffset, rowWindow, thumbGeometry } from "./row-window.js";
 import { renderBatch } from "./render-batch.js";
 import { agentTrees, applyAdopted, foreignMachine } from "./agent-tree.js";
+import { workspaceEntries } from "./agent-workspaces.js";
 import { agentTitleContext, agentTooltip, cleanTitle, resolveAgentTitle } from "./agent-title.js";
 import {
   GROUP_KEY,
@@ -267,6 +268,13 @@ export class Agents {
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
     this.pins = JSON.parse(localStorage.getItem("pins") ?? "[]");
     this.folderFolds = readFolds(localStorage);
+    // Workspace groups inside a section: folded keys, open by default.
+    try {
+      const raw = JSON.parse(localStorage.getItem("agents.workspace-folds") ?? "[]");
+      this.workspaceFolds = new Set(Array.isArray(raw) ? raw.filter((k) => typeof k === "string") : []);
+    } catch {
+      this.workspaceFolds = new Set();
+    }
     if (!checking()) {
       this.loadSleepAfter(cx);
       // Also the moment an Idle row crosses the sleep threshold.
@@ -440,7 +448,7 @@ export class Agents {
     else run("terminal.peek", { terminal: addr });
   }
 
-  subRow(t, s, shown, compact, nested = false, workspaceMachine = null) {
+  subRow(t, s, shown, compact, nested = false, workspaceMachine = null, extra = 0) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
@@ -448,7 +456,7 @@ export class Agents {
     const foreign = foreignMachine(k.address, workspaceMachine);
     return h_flex()
       .id(`sub-${k.address}`)
-      .pl(nested ? 55 : 39)
+      .pl((nested ? 55 : 39) + extra)
       .pr(8)
       .rounded(8)
       .h(26)
@@ -742,21 +750,52 @@ export class Agents {
       );
   }
 
+  // The workspace label a row would show as its prefix, or "" when the row
+  // shows only its detail (grouped by space) or has no workspace name.
+  workspaceLabel(a, view, folder, tag) {
+    const namesSpace = view.sort.id !== "grouped" || this.pins.includes(a.address);
+    if (!namesSpace) return "";
+    return stripFolder(view.spaceName(a, a.space_name || ""), folder, tag) || "";
+  }
+
+  toggleWorkspaceFold(key, cx) {
+    if (!this.workspaceFolds.delete(key)) this.workspaceFolds.add(key);
+    localStorage.setItem("agents.workspace-folds", JSON.stringify([...this.workspaceFolds]));
+    cx.notify();
+  }
+
   listRows(view, t) {
     if (view.collapsed) return view.list.map((agent, index) => ({ height: 26, draw: () => this.railRow(agent, index, t) }));
     const rows = [];
     for (const [index, group] of view.groups.entries()) {
       rows.push({ height: SIZE.group + (index > 0 ? 4 : 0), draw: () => this.groupHeader(group, index, view, t) });
       if (this.folded.has(group.id)) continue;
-      const agentRows = (agent, folder, tag = null) => {
+      const agentRows = (agent, folder, tag = null, detailOnly = false, extra = 0) => {
         const subs = view.tree(agent.address);
-        rows.push({ height: 30, draw: () => this.agentRow(agent, subs, view, t, folder, tag) });
+        rows.push({ height: 30, draw: () => this.agentRow(agent, subs, view, t, folder, tag, detailOnly, extra) });
         if (this.folded.has(agent.address)) return;
         for (const sub of subs)
-          rows.push({ height: 26, draw: () => this.subRow(t, sub, view.shown, view.byPriority, Boolean(folder), view.workspaceMachineOf(agent)) });
+          rows.push({ height: 26, draw: () => this.subRow(t, sub, view.shown, view.byPriority, Boolean(folder), view.workspaceMachineOf(agent), extra) });
+      };
+      // Same workspace, same prefix: gather those rows under one workspace line,
+      // so each row keeps only the part that tells it apart.
+      const workspaceRows = (members, folderOf, tag, keyPrefix) => {
+        const labelOf = (a) => this.workspaceLabel(a, view, folderOf(a), tag);
+        for (const entry of workspaceEntries(members, labelOf)) {
+          if (entry.kind === "agent") {
+            const folder = folderOf(entry.agent);
+            agentRows(entry.agent, folder, tag);
+            continue;
+          }
+          const key = `${keyPrefix}|${entry.label}`;
+          const folded = this.workspaceFolds.has(key);
+          rows.push({ height: 26, draw: () => this.workspaceRow(entry, key, view, t, folderOf(entry.members[0]), folded) });
+          if (folded) continue;
+          for (const agent of entry.members) agentRows(agent, folderOf(agent), tag, true, 12);
+        }
       };
       if (!group.entries) {
-        for (const agent of group.members) agentRows(agent, null);
+        workspaceRows(group.members, () => null, null, group.id);
         continue;
       }
       for (const entry of group.entries) {
@@ -766,11 +805,43 @@ export class Agents {
         }
         rows.push({ height: 30, draw: () => this.folderRow(entry, group, view, t) });
         if (entry.folded) continue;
-        for (const agent of entry.members)
-          agentRows(agent, entry.byName ? (view.folderPaths?.[agent.space] ?? entry.path) : entry.path, entry.byName ? entry.path : null);
+        const tag = entry.byName ? entry.path : null;
+        const folderOf = (a) => entry.byName ? (view.folderPaths?.[a.space] ?? entry.path) : entry.path;
+        workspaceRows(entry.members, folderOf, tag, entry.key);
       }
     }
     return rows;
+  }
+
+  // A workspace line inside a section: the shared prefix once, with its count
+  // and most urgent state; its rows below drop the prefix.
+  workspaceRow(entry, key, view, t, folder, folded) {
+    const statuses = entry.members.map((a) => this.displayStatus(a));
+    const top = statuses.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
+    const color = top === "sleep" ? t.dim : top === "idle" ? t.muted : t.foreground;
+    return h_flex()
+      .id(`agw-${key}`)
+      .h(26)
+      .flex_none()
+      .pl(folder ? 28 : 12)
+      .pr(8)
+      .gap(6)
+      .items_center()
+      .rounded(7)
+      .cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(`${entry.label} · ${entry.members.length} agent${entry.members.length === 1 ? "" : "s"}`)
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        this.toggleWorkspaceFold(key, cx);
+      })
+      .child(Icon(folded ? "chevron-right" : "chevron-down", 11).text_color(t.dim))
+      .child(div().min_w(0).flex_1().truncate().text_size(TEXT.small).font_medium().text_color(color).child(entry.label))
+      .child(
+        div().flex_none().px(5).rounded(6).bg(t.hover).text_size(TEXT.badge).text_color(t.muted)
+          .child(String(entry.members.length)),
+      )
+      .child(statusMark(t, top, true));
   }
 
   // Folded, a group's header also says its most urgent state.
@@ -909,7 +980,7 @@ export class Agents {
       .child(this.status(t, { status }, true));
   }
 
-  agentRow(a, subs, view, t, folder = null, tag = null) {
+  agentRow(a, subs, view, t, folder = null, tag = null, detailOnly = false, extra = 0) {
     const pic = icon(a.program, 16, t.foreground);
     const hovered = this.hovered === a.address;
     const when = this.since(a);
@@ -917,7 +988,7 @@ export class Agents {
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
     return h_flex()
       .id(`ag-${a.address}`)
-      .pl(folder ? 24 : 8)
+      .pl(folder ? 24 + extra : 8 + extra)
       .pr(8)
       .h(30)
       .flex_none()
@@ -936,7 +1007,7 @@ export class Agents {
       .on_mouse_down("right", (_e, cx) => renameSession(a.address, cx))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
-      .child(this.agentName(a, view, t, folder, this.displayStatus(a), tag))
+      .child(this.agentName(a, view, t, folder, this.displayStatus(a), tag, detailOnly))
       .when(Boolean(machine), (el) =>
         el.child(div().text_size(TEXT.badge).text_color(t.dim).child(machine)),
       )
@@ -969,10 +1040,20 @@ export class Agents {
 
   // Under a space header the space goes without saying; an automatic tab number
   // says nothing. Without one above (priority, pinned) the row names its space.
-  agentName(a, view, t, folder = null, shown = a.status, tag = null) {
+  agentName(a, view, t, folder = null, shown = a.status, tag = null, detailOnly = false) {
     const more = view.details.get(a.address);
     const fallback = a.program?.name || (view.titleContext(a).tabName ?? a.tab_name) || "";
     const namesSpace = view.sort.id !== "grouped" || this.pins.includes(a.address);
+    // Under a workspace line the prefix is already above: the row shows its
+    // distinguishing detail, else its tab name or program.
+    if (detailOnly) {
+      const extra = more ?? (view.titleContext(a).tabName ?? a.tab_name) ?? fallback;
+      return h_flex()
+        .flex_1()
+        .min_w(0)
+        .items_center()
+        .child(div().min_w(0).flex_1().truncate().text_size(TEXT.small).text_color(t.muted).child(extra));
+    }
     const name = namesSpace
       ? stripFolder(view.spaceName(a, a.space_name || more || fallback), folder, tag)
       : (more ?? fallback);
