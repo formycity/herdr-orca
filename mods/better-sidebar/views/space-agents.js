@@ -285,7 +285,7 @@ export class SpaceAgents {
         .text_color(on || st === "blocked" ? t.foreground : t.muted)
         .child(k.name || k.template || k.program?.name || k.address))
       .tooltip(`${k.address} · ${k.parent}${foreign ? ` · on ${foreign}` : ""}`)
-      .when(Boolean(foreign), (el) => el.child(div().flex_none().ml(5).child(MachineTag(foreign))))
+      .when(Boolean(foreign), (el) => el.child(div().flex_none().ml(5).child(MachineTag(foreign, `Sub-agent on ${foreign}`))))
       .when(Boolean(k.name || k.template || k.program?.name), el => el.child(
         div().flex_none().mx(5).text_size(11).text_color(t.dim).child(k.address.split("/").pop())))
       .child(statusMark(t, st));

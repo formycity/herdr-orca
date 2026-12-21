@@ -35,8 +35,9 @@ export function Badge(text) {
     .child(String(text));
 }
 
-// A tag naming the machine a sub-agent runs on when it is not its workspace's.
-export function MachineTag(label) {
+// The one way a row names the machine it runs on (`vps`, or `local`), whether
+// it is a remote agent or a sub-agent away from its workspace's machine.
+export function MachineTag(label, tip = `On ${label}`) {
   const t = theme();
   return h_flex()
     .flex_none()
@@ -50,7 +51,7 @@ export function MachineTag(label) {
     .bg(t.accent + "1f")
     .text_size(TEXT.badge)
     .text_color(t.accent)
-    .tooltip(`Sub-agent on ${label}`)
+    .tooltip(tip)
     .child(svg("mods/workspace-chrome/server.svg").size(10).flex_none())
     .child(String(label));
 }

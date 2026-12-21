@@ -1008,9 +1008,7 @@ export class Agents {
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), (el) => el.child(this.agentIcon(a, pic, subs)))
       .child(this.agentName(a, view, t, folder, this.displayStatus(a), tag, detailOnly))
-      .when(Boolean(machine), (el) =>
-        el.child(div().text_size(TEXT.badge).text_color(t.dim).child(machine)),
-      )
+      .when(Boolean(machine), (el) => el.child(MachineTag(machine)))
       .when(subs.length > 0, (el) => el.child(this.foldButton(a, subs, t)))
       .when(hovered, (el) => el.child(this.pinButton(a, t)))
       .when(!hovered && Boolean(when), (el) =>
