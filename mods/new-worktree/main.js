@@ -3,7 +3,8 @@
 // Props: { space?, folder?, machine?, mode?, pick?: { kind: "issue" | "pr", number, title?, head? }, task? }.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, focused, exec, home, appHome, knownAgents, readTextFile, notify, window, shared } from "herdr";
+import { checking, run, props, closeOverlay, theme, spaces, panes, focused, exec, home, appHome, knownAgents, readTextFile, notify, window } from "herdr";
+import { readProjects } from "./project-store.js";
 import { ROOT, slug, titleSlug, tilde, git, place, repoOf, branches, openPRs, openIssues, prFor, badBranch, parseRef, lookup } from "./git.js";
 import { teamScript, hookEnv } from "./hooks.js";
 
@@ -44,6 +45,7 @@ export default class NewWorktree extends View {
     this.branch = this.field_(cx, "", "branch name", () => {});
     this.name = this.field_(cx, "", "Follows the folder name", () => {});
     (this.mode === "new" ? this.branch : this.search).focus();
+    if (checking()) return;
     cx.spawn(async (cx) => this.load(p.folder, cx));
     cx.spawn(async (cx) => {
       this.agents = (await knownAgents({ on: this.on }).catch(() => [])).filter((a) => a.installed);
@@ -81,7 +83,7 @@ export default class NewWorktree extends View {
 
   // The project's own settings (project-settings mod); blank fields keep the defaults.
   own() {
-    return this.project ? (shared("projects.settings") ?? {})[JSON.stringify([this.on ?? null, this.project.main])] ?? {} : {};
+    return this.projectOptions ?? {};
   }
 
   // Where a new worktree for this branch goes: the project's location, else ~/.herdr/worktrees/<repo>.
@@ -91,6 +93,7 @@ export default class NewWorktree extends View {
   }
 
   async choose(project, cx) {
+    if (this.busy) return;
     this.project = project;
     this.data = null;
     this.github = null;
@@ -98,17 +101,32 @@ export default class NewWorktree extends View {
     this.setPick(null);
     cx.notify();
     if (!project) return;
-    this.data = await branches(project, this.on);
-    if (this.project !== project) return;
-    this.base = this.own().base || this.data.base;
-    if (this.own().agent) this.agent = this.own().agent;
-    // The team's script (herdr.yaml, else orca.yaml) runs before this machine's own.
-    const yaml = (await teamScript((path) => readTextFile(path, { on: this.on }), project.main))?.script ?? null;
-    if (this.project !== project) return;
+    const request = this.request = {};
+    this.projectOptions = {};
+    this.setupScript = null;
+    this.runSetup = null;
+    this.error = "";
+    let result;
+    try {
+      result = await Promise.all([
+        readProjects(this.on, this.home), branches(project, this.on),
+        teamScript(path => readTextFile(path, { on: this.on }), project.main),
+      ]);
+    } catch (e) {
+      if (this.request === request) this.error = String(e.message ?? e);
+      return cx.notify();
+    }
+    if (this.request !== request || this.project !== project) return;
+    const [store, data, team] = result;
+    this.projectOptions = store.projects[project.main] ?? {};
+    this.data = data;
+    this.base = this.own().base || data.base;
+    this.agent = this.own().agent ?? localStorage.getItem("agent") ?? this.agents.find(a => /claude/i.test(a.name))?.name ?? "";
+    const yaml = team?.script;
     this.setupScript = [yaml, this.own().setup].filter(Boolean).join("\n") || null;
     // Run by default, skip by default, or ask (no answer yet: Create waits for one).
     const when = this.own().setupWhen ?? "run";
-    this.runSetup = when === "ask" ? null : when === "run";
+    this.runSetup = when === "skip" ? false : this.on || when === "ask" ? null : when === "run";
     if (this.mode === "new") this.setPick({ kind: "new" });
     cx.notify();
     if (project.gh) {
@@ -472,14 +490,14 @@ export default class NewWorktree extends View {
           ...this.agents.map((a) => [a.name, this.agentIcon(a, t), a.name, a === agent, (cx) => { this.agent = a.name; this.menu = null; cx.notify(); }]),
         ]))))
       .when(Boolean(this.setupScript), (el) => el.child(v_flex().gap(6)
-        .child(this.label(t, "Setup script", this.runSetup == null ? "[Choose]" : ""))
+        .child(this.label(t, this.on ? "Setup on " + this.on : "Setup script", this.runSetup == null ? "[Choose]" : ""))
         .child(h_flex().gap(6).items_center()
           .children([[true, "Run"], [false, "Skip"]].map(([v, text]) => div().id(`nw-setup-${text}`).h(28).px(12).flex().items_center()
             .rounded(7).text_size(12.5).cursor_pointer().border_1().border_color(this.runSetup === v ? t.accent : t.border)
             .bg(this.runSetup === v ? t.selected : t.background).text_color(this.runSetup === v ? t.foreground : t.muted)
             .hover((st) => st.bg(t.hover)).on_click((_e, cx) => { this.runSetup = v; this.error = ""; cx.notify(); }).child(text)))
           .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).font_family("JetBrains Mono")
-            .child(this.setupScript.split("\n").filter(Boolean).join(" · "))))));
+            .tooltip(this.setupScript).child(this.setupScript.split("\n").filter(Boolean).join(" · "))))));
   }
 
   render(cx) {

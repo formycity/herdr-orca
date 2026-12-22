@@ -31,7 +31,8 @@ function iconType(path) {
 
 // The icon picked in paddock for the project at `root`, if any.
 export function pickedIcon(machine, root) {
-  const m = machine ?? "";
+  if (machine) return null; // Remote picks are resolved and cached by findRepoIcon.
+  const m = "";
   const project = (shared("paddock.projects")?.[m]?.list ?? []).find((p) => p.root === root);
   return project ? ((shared("paddock.icons") ?? {})[`${m}:${project.id}`] ?? null) : null;
 }
@@ -101,9 +102,14 @@ async function repoFileIcon(root, machine) {
   if (!machine) return (await place(src, dest, type)) ? null : rel;
   const b = await exec("sh", ["-c", 'base64 < "$1"', "sh", src], { on: machine });
   if (b.code !== 0) return null;
+  return cacheImage(rel, type, b.stdout);
+}
+
+async function cacheImage(rel, type, encoded) {
+  const dest = `${appHome()}/${rel}`;
   const tmp = `${dest}.b64`;
   const raw = `${dest}.src`;
-  await writeFile(tmp, b.stdout);
+  await writeFile(tmp, encoded);
   const ok =
     (await exec("sh", ["-c", 'base64 -d < "$1" > "$2"', "sh", tmp, raw])).code === 0 &&
     !(await place(raw, dest, type));
@@ -112,7 +118,45 @@ async function repoFileIcon(root, machine) {
   return ok ? rel : null;
 }
 
+// Read only the owner's local Paddock pick. Never transfer shared.json or
+// resolve a remote filename on this screen. Limit the payload to small icons.
+const PICK = `
+import base64, hashlib, json, os, sys
+home = os.path.realpath(os.path.expanduser('~/.config/herdr-app'))
+try:
+    with open(os.path.join(home, 'shared.json'), encoding='utf8') as f: data = json.load(f)
+except FileNotFoundError: sys.exit()
+projects = data.get('paddock.projects', {}).get('', {}).get('list', [])
+item = next((p for p in projects if p.get('root') == sys.argv[1]), None)
+if not item: sys.exit()
+name = data.get('paddock.icons', {}).get(':'+str(item['id']))
+if not name: sys.exit()
+path = os.path.realpath(os.path.join(home, name))
+if not path.startswith(home+'/data/paddock-icons/') or not os.path.isfile(path): sys.exit()
+ext = os.path.splitext(path)[1].lower()
+if ext not in ('.png','.jpg','.jpeg','.gif','.webp','.svg'): sys.exit()
+with open(path, 'rb') as f: raw = f.read(524289)
+if 0 < len(raw) <= 524288:
+    print(hashlib.sha256(raw).hexdigest()+ext)
+    print(base64.b64encode(raw).decode())
+`;
+
+async function remotePick(root, machine) {
+  const r = await exec("python3", ["-c", PICK, root], { on: machine, timeout: 5000 });
+  const [file, encoded] = r.stdout.trim().split("\n");
+  if (r.code || !encoded || !/^[a-f0-9]{64}\.[a-z]+$/.test(file) || !iconType(file)) return null;
+  const type = iconType(file);
+  const rel = `${DATA_DIR}/repo/pick-${hashText(JSON.stringify([machine, root]))}-${file.split(".")[0]}.${savedType(type)}`;
+  if ((await exec("test", ["-f", `${appHome()}/${rel}`])).code === 0) return rel;
+  await exec("mkdir", ["-p", `${appHome()}/${DATA_DIR}/repo`]);
+  return cacheImage(rel, type, encoded);
+}
+
 // A repo's default icon, as a path relative to the app folder, or null.
 export async function findRepoIcon(root, machine) {
+  if (machine) {
+    const pick = await remotePick(root, machine).catch(() => null);
+    if (pick) return pick;
+  }
   return (await githubAvatar(root, machine)) ?? (await repoFileIcon(root, machine));
 }

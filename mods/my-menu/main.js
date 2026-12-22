@@ -84,6 +84,17 @@ function destinations(child, query, all) {
   return { matches, local, rows: all ? matches : local };
 }
 
+const PIN_REQUESTS = "better-sidebar.pin-requests";
+function pinRequests() {
+  const requests = shared(PIN_REQUESTS);
+  return Array.isArray(requests) ? requests : [];
+}
+function pinned(id) {
+  const pending = pinRequests().find(r => r.id === id);
+  const ids = shared("better-sidebar.pin-order") ?? shared("better-sidebar.pinned-spaces");
+  return pending ? pending.pinned : Array.isArray(ids) && ids.includes(id);
+}
+
 function items(p, git) {
   p = p ?? {};
   const tg = p.target ?? {};
@@ -133,6 +144,7 @@ function items(p, git) {
       }
     case "space":
       return [
+        ...(tg.id ? [[pinned(tg.id) ? "Unpin workspace" : "Pin workspace", "pin-space", { id: tg.id }]] : []),
         ["Rename", "space.rename", { id: tg.id }],
         ...(git ? [["Project settings…", "project-settings", { space: tg.id }]] : []),
         ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
@@ -162,6 +174,7 @@ const closes = (it) => it[0].startsWith("Close");
 
 function menuIcon(it) {
   const command = it[1];
+  if (command === "pin-space") return `mods/better-sidebar/icons/${pinned(it[2].id) ? "pin-off" : "pin"}.svg`;
   if (command === "copy-terminal-id") return "mods/better-sidebar/icons/copy.svg";
   if (command === "hibernate") return `mods/hibernate/${it[2].action === "wake" ? "sun" : "moon"}.svg`;
   if (command === "move-under") return "mods/workspace-chrome/terminal.svg";
@@ -224,6 +237,14 @@ export default class Menu extends View {
       const address = String(it[2].terminal ?? "");
       // Match the sidebar's local clipboard write and keep the address out of shell syntax.
       exec("sh", ["-c", 'printf %s "$1" | pbcopy', "copy", address]).catch(() => null);
+    }
+    else if (it[1] === "pin-space") {
+      const { id } = it[2];
+      // A popup can close before a remote write completes. The sidebar drains
+      // this persistent queue, retaining only the latest intent per workspace.
+      const queue = pinRequests();
+      const at = Math.max(Date.now(), ...queue.map(r => r.at + 1));
+      setShared(PIN_REQUESTS, [...queue.filter(r => r.id !== id), { id, at, pinned: !pinned(id) }]);
     }
     else if (it[1] === "move-folder") {
       const s = spaces().find((x) => x.id === it[2].space);

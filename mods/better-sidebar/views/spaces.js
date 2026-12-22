@@ -28,6 +28,7 @@ import {
 } from "herdr";
 import { PRStatusObserver, prPlaceKey, prAppearance } from "../git/pr-status.js";
 import { spaceFolder, checkoutKey, indexCheckouts, readCheckout } from "../git/checkouts.js";
+import { watchProjects } from "./project-sync.js";
 import { findRepoIcon, pickedIcon } from "../git/project-icons.js";
 import { duration } from "../settings.js";
 import { DEFAULT_SETTINGS, loadSidebarSettings, sleepAfterFrom } from "./sidebar-settings.js";
@@ -35,6 +36,7 @@ import { findNode } from "./find-node.js";
 import { TEXT, Icon, IconButton, Badge } from "./ui.js";
 import { HOVER_KEY, LIVE_KEY, PORTS_KEY } from "./card.js";
 import { noteOf, openNote } from "./notes.js";
+import { statusMark } from "./agents.js";
 import { SpaceAgents } from "./space-agents.js";
 import { ORDER_KEY } from "./space-nav.js";
 import { groupTint, readGroups, groupsOn, isFolded, setFold, toggleFold, fileUnder, newGroupWith, openNameDialog, openProjectPicker, openGroupMenu, decorateFolderHeader } from "./groups.js";
@@ -64,7 +66,7 @@ const HEADER_TEXT_PL = HEADER_PL + CHEVRON_W + CHEVRON_GAP + TREE_STEP;
 // A repo's working folder, from the [machine, git common dir] key.
 const repoRoot = (g) => JSON.parse(g.repo)[1].replace(/\/\.git\/?$/, "");
 // A project's own settings (project-settings mod): display name and icon, keyed by machine and main checkout.
-const projectOf = (w, g, settings) => (g?.repo ? (settings ?? shared("projects.settings") ?? {})[JSON.stringify([w.machine ?? null, repoRoot(g)])] ?? null : null);
+const projectOf = (w, g, settings) => (g?.repo ? (settings ?? {})[JSON.stringify([w.machine ?? null, repoRoot(g)])] ?? null : null);
 // The name a row shows: a space you named keeps it; a project's main checkout shows its display name.
 const shownName = (w, g, settings) => (!w.named && g && !g.linked && projectOf(w, g, settings)?.name) || w.name;
 // The title line's height: the detail line and the agents hang under it, so the title
@@ -153,6 +155,7 @@ export class Spaces {
   // ── Lifecycle and refresh scheduling ──────────────────────────────────────
 
   init(_props, cx) {
+    this.projectSettings = checking() ? {} : watchProjects(cx);
     this.prObserver = new PRStatusObserver();
     this.settings = DEFAULT_SETTINGS;
     this.applySettings(cx);
@@ -600,7 +603,7 @@ export class Spaces {
     const known = sp.map((w) => ({ w, g: this.git[checkouts.get(w.id).key] })).filter((r) => r.g);
     const mains = new Map();
     for (const row of known) if (!row.g.linked && !mains.has(row.g.repo)) mains.set(row.g.repo, row);
-    const settings = shared("projects.settings") ?? {};
+    const settings = this.projectSettings;
     const parents = {};
     for (const { w, g } of known) {
       const main = mains.get(g.repo);
@@ -727,7 +730,7 @@ export class Spaces {
       mod: "my-menu",
       kind: "popup",
       width: 200,
-      height: 300,
+      height: 340,
       props: { tab: "space", target: { id: w.id } },
     });
   }
@@ -1931,27 +1934,55 @@ export class Spaces {
     return tree ? Icon("branch", 13).text_color(t.dim) : this.avatar(w, t, g);
   }
 
-  avatar(w, t, g) {
+  pinnedBar(t, listed, ids) {
+    if (!Array.isArray(ids) || !ids.length) return null;
+    // Keep unavailable machines in storage so reconnecting restores their shortcuts.
+    const live = new Map(spaces().map(w => [w.id, w]));
+    const pinned = [...new Set(ids)].map(id => live.get(id)).filter(Boolean);
+    if (!pinned.length) return null;
+    const checkouts = indexCheckouts(pinned, this.renderPanes ?? panes()).bySpace;
+    // Use projectOf's machine-aware lookup even when the Agents tab is
+    // showing and no workspace list frame exists.
+    const style = { settings: this.projectSettings, colors: shared("space.colors") ?? {} };
+    const working = new Set(listed.filter(a => a.status === "working").map(a => a.space));
+    return h_flex().id("workspace-pins").flex_none().w_full().max_h(142).overflow_y_scroll()
+      .flex_wrap().gap(4).px(6).py(5)
+      .children(pinned.map(w => {
+        const g = this.git[checkouts.get(w.id).key];
+        const busy = working.has(w.id) || w.status === "working";
+        return h_flex().id(`workspace-pin-${w.id}`).relative().flex_none().size(40).rounded(9)
+          .items_center().justify_center().bg(w.active ? t.selected : t.raised)
+          .cursor_pointer().hover(s => s.bg(t.hover))
+          .tooltip([shownName(w, g, style.settings), w.machine, w.folder].filter(Boolean).join(" · "))
+          .on_click(() => run("space.select", { id: w.id }))
+          .on_mouse_down("right", () => this.menu(w))
+          .child(this.avatar(w, t, g, style, 28))
+          .when(busy, el => el.child(h_flex().absolute().right(-2).bottom(-2).rounded_full().bg(t.chrome)
+            .child(statusMark(t, "working"))));
+      }));
+  }
+
+  avatar(w, t, g, style = this.frame, size = 18) {
     // A project's chosen emoji or letter tile wins over the automatic image.
-    const own = projectOf(w, g, this.frame?.settings)?.icon;
+    const own = projectOf(w, g, style.settings)?.icon;
     if (own?.kind === "emoji" && own.emoji)
-      return h_flex().size(18).flex_none().rounded(5).bg((AVATAR_COLORS[own.color] ?? t.raised) + "33").items_center().justify_center()
-        .text_size(11).child(own.emoji);
+      return h_flex().size(size).flex_none().rounded(5).bg((AVATAR_COLORS[own.color] ?? t.raised) + "33").items_center().justify_center()
+        .text_size(size === 18 ? 11 : 18).child(own.emoji);
     if (own?.kind === "letter")
-      return h_flex().size(18).flex_none().rounded(5).bg(AVATAR_COLORS[own.color] ?? t.accent).items_center().justify_center()
-        .text_size(TEXT.avatar).font_bold().text_color("#ffffff").child([...shownName(w, g, this.frame?.settings)][0]?.toUpperCase() ?? "?");
+      return h_flex().size(size).flex_none().rounded(5).bg(AVATAR_COLORS[own.color] ?? t.accent).items_center().justify_center()
+        .text_size(size === 18 ? TEXT.avatar : 17).font_bold().text_color("#ffffff").child([...shownName(w, g, style.settings)][0]?.toUpperCase() ?? "?");
     const icon = g?.repo && (pickedIcon(w.machine, repoRoot(g)) ?? this.repoIcons[g.repo]);
-    if (icon) return image(icon).size(18).flex_none().rounded(5);
-    const color = this.frame.colors[w.id] ?? "ansi6";
+    if (icon) return image(icon).size(size).flex_none().rounded(5);
+    const color = style.colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (AVATAR_COLORS[color] ?? t[color]);
     return h_flex()
-      .size(18)
+      .size(size)
       .flex_none()
       .rounded(5)
       .bg(fill)
       .items_center()
       .justify_center()
-      .text_size(TEXT.avatar)
+      .text_size(size === 18 ? TEXT.avatar : 17)
       .font_bold()
       .text_color("#ffffff")
       .child([...w.name][0]?.toUpperCase() ?? "?");
@@ -1967,6 +1998,7 @@ export class Spaces {
       .gap(4)
       .when(w.active, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
+      .on_mouse_down("right", () => this.menu(w))
       .on_click(() => run("space.select", { id: w.id }))
       .child(
         div()
@@ -2001,7 +2033,7 @@ export class Spaces {
     const groups = readGroups();
     this.frame = {
       spaceList, groups, machineList: machines(), checkouts: indexCheckouts(spaceList, paneList).bySpace,
-      settings: shared("projects.settings") ?? {}, sleeping: shared("hibernate.sleeping") ?? {}, ports: shared("live-ports") ?? {},
+      settings: this.projectSettings, sleeping: shared("hibernate.sleeping") ?? {}, ports: shared("live-ports") ?? {},
       inline: true, colors: shared("space.colors") ?? {},
     };
     try {

@@ -1,5 +1,22 @@
 # Changes in this copy
 
+- Pin or unpin a workspace from its `my-menu` context menu. Icon shortcuts above both sidebar tabs follow pin order and show live working spinners. Pins follow their workspace across connected clients without changing list order. The strip disappears when no pinned workspace is available.
+
+### Workspace pin storage
+
+- Each owner stores its bare workspace IDs in `data/workspace-pins.json` under its Herdr home. The sidebar uses the local app home and assumes the default `~/.config/herdr-app` on remote machines. A 28 px avatar sits in a 40 px button. Shortcuts wrap, scroll after three rows, and use the same project settings as the list. Only live workspaces on ready machines appear. Reconnecting reloads the owner's file.
+- Version 1 stores `pins` and `changed` maps. A positive pin value is the time in milliseconds, zero means unpinned. Each client sorts oldest first and uses live agent and space data for working indicators. Keep device clocks synchronized. Legacy `better-sidebar.pinned-spaces` arrays supply missing entries in their original order when the owner becomes available. Zero entries prevent old clients from restoring removed pins.
+- The sidebar reads files with Herdr's native API every three seconds and on changes to the connected machines or menu queue. Remote home discovery is cached. Only writes require Python 3 with POSIX file locking on the owner. Writers compare the original contents under lock and atomically replace the file. Conflicts retry from fresh data. Failed reads and invalid files are never treated as permission to overwrite them.
+- The shared `better-sidebar.pin-requests` queue survives popup closure and restarts. The sidebar acknowledges completed requests by ID and timestamp. The `better-sidebar.pin-order` menu mirror is local to each client.
+
+### Project settings across devices
+
+- Project Settings and New Worktree now read the project owner's `~/.config/herdr-app/data/project-settings.json`. Projects are keyed by main checkout path on that machine. Identical paths on two machines keep separate settings. The list and pinned shortcuts share the owner's display name and icon, including custom Paddock images cached locally.
+- Each machine imports its own legacy settings. Old remote settings require explicit import. Resetting a project leaves an empty entry so the previous values stay cleared. Conflicting edits require a fresh read. Remote worktree setup scripts require a Run or Skip choice unless already set to skip.
+- Run `node mods/project-settings/device.check.cjs` and `node --experimental-vm-modules mods/better-sidebar/views/pins.check.cjs` to test both features with isolated temporary directories.
+
+### Sidebar tabs
+
 - `main.js` and `views/sidebar-tabs.js`: Spaces and Agents now share one full-height sidebar slot under persistent Workspaces / Agents tabs. Both view instances stay alive across switches; the Agents tab shows a blocked-agent count, and `toggle-agents` switches tabs. The previous inline Agents switch and footer panel toggle are removed; inline agents remain enabled in Workspaces.
 - `layouts/orca.json`: removed the separate, hidden `agents` block and made `sidebar-lists` a single full-height block. Deploy this layout change together with the mod so the old split is removed.
 - `views/sidebar-tabs_test.js`: covers the default, switching, invalid stored values and blocked count.

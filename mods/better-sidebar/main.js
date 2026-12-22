@@ -4,6 +4,7 @@ import { View, div } from "gpui-kit";
 import { run, props, shared, setShared, agents, theme, layout } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
 import { findNode } from "./views/find-node.js";
+import { WorkspacePins } from "./views/pins.js";
 import { Spaces } from "./views/spaces.js";
 import { unassignedTerminals } from "./views/agent-tree.js";
 import { Agents, agentTreeForRender } from "./views/agents.js";
@@ -26,6 +27,8 @@ export default class BetterSidebar extends View {
       this.part.init(given, cx);
       return;
     }
+    this.pins = new WorkspacePins();
+    this.pins.init(cx);
     this.spaces = new Spaces();
     this.spaces.init(given, cx);
     this.agents = new Agents();
@@ -52,7 +55,10 @@ export default class BetterSidebar extends View {
       .child(collapsed ? Icon(id === "tab-workspaces" ? "folder" : "bot", 14) : label)
       .when(Boolean(badge) && !collapsed, el => el.child(h_flex().px(5).rounded(5).bg(t.blocked + "26").text_color(t.blocked).text_size(10).child(String(badge))))
       .when(Boolean(badge) && collapsed, el => el.child(h_flex().size(5).rounded_full().bg(t.blocked)));
+    this.pins.refresh(cx);
+    const pins = this.spaces.pinnedBar(t, listed, this.pins.visible());
     return v_flex().size_full().min_h(0).bg(t.chrome)
+      .when(Boolean(pins), el => el.child(pins))
       .child(h_flex().id("sidebar-tabs").flex_none().h(38).px(collapsed ? 5 : 8).gap(4).items_center().border_b(1).border_color(t.border)
         .child(tabButton("tab-workspaces", "Workspaces", stored === "workspaces", () => this.setTab("workspaces")))
         .child(tabButton("tab-agents", "Agents", stored === "agents", () => this.setTab("agents"), blocked)))
@@ -89,6 +95,7 @@ export default class BetterSidebar extends View {
   setTab(tab) { this.recovering = false; this.tab = normalizeTab(tab); setShared(TAB_KEY, this.tab); }
   close(cx) {
     if (this.part) return this.part.close?.(cx);
+    this.pins.close();
     return Promise.all([this.spaces?.close?.(cx), this.agents?.close?.(cx)].filter(Boolean));
   }
 }
