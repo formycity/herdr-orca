@@ -1,6 +1,46 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, terminals, run, openOverlay, theme, window, shared, setShared, layout, settings, exec, checking, focused, nextCommand, notify } from "herdr";
+import { agents, spaces, panes, terminals, run, openOverlay, theme, window, shared, setShared, layout, settings, exec, checking, focused, nextCommand, notify } from "herdr";
+
+// A listed agent owns its tab. Helpers without panes inherit the nearest listed parent.
+function tabActivity() {
+  const result = new Map(), owners = new Map(), children = new Map();
+  function add(tab, status) {
+    if (!result.has(tab)) result.set(tab, new Set());
+    result.get(tab).add(status === "error" ? "blocked" : status);
+  }
+  for (const agent of agents()) {
+    owners.set(agent.address, agent.tab);
+    add(agent.tab, agent.status);
+  }
+  for (const term of terminals()) {
+    if (term.state !== "live" || !term.parent) continue;
+    if (!children.has(term.parent)) children.set(term.parent, []);
+    children.get(term.parent).push(term);
+  }
+  for (const [address, tab] of owners) {
+    for (const child of children.get(address) ?? []) {
+      if (owners.has(child.address)) continue;
+      owners.set(child.address, tab);
+      // A helper reports completion to its parent, never directly to the user.
+      if (child.status !== "done") add(tab, child.status);
+    }
+  }
+  return result;
+}
+
+function tabIcon(program, states, t) {
+  const box = h_flex().relative().flex_none().size(16).items_center().justify_center();
+  if (program?.icon) box.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14));
+  else box.child(svg("mods/workspace-chrome/monitor.svg").size(14).text_color(t.muted));
+  if (states.has("blocked")) box.child(h_flex().absolute().right(-4).top(-4).size(10)
+    .items_center().justify_center().rounded_full().bg(t.blocked).text_color(t.chrome).text_size(9).font_bold().child("!"));
+  else if (states.has("done")) box.child(div().absolute().right(-3).top(-3).size(7)
+    .rounded_full().border(1).border_color(t.chrome).bg(t.ansi4 || t.done));
+  if (states.has("working")) box.child(svg("mods/workspace-chrome/spinner.svg").absolute()
+    .right(-4).bottom(-4).size(10).text_color(t.working).spin(900));
+  return box;
+}
 
 function newSpaceArgs() {
   const f = focused();
@@ -135,16 +175,6 @@ function stepPane(delta) {
   if (next) run("pane.focus", { pane: next.pane });
 }
 
-// Collapsing hides the whole sidebar; this button lives in the tab bar so it stays visible.
-// Herdr's brand button shrinks it to a rail instead (on macOS it then hides itself), so a
-// rail is turned into a hide at the width it had (the brand button saves it in sidebar.width).
-function railToHidden(sidebar) {
-  if (!sidebar || sidebar.hidden || (sidebar.size?.px ?? Infinity) >= 160) return;
-  const width = shared("sidebar.width");
-  run("layout.resize", { id: "sidebar", px: width >= 160 ? width : 268 });
-  run("layout.hide", { id: "sidebar" });
-}
-
 const LOCAL_HOST_KEY = "my-tabs.local-host";
 
 function cachedLocalHost() {
@@ -258,11 +288,14 @@ export default class Tabs extends View {
     const t = theme();
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
+    const activity = tabActivity();
+    const visiblePanes = panes();
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
     const item = (c, i) => {
-      const program = panes().find(p => p.tab === c.id && p.program?.agent)?.program ?? panes().find(p => p.tab === c.id)?.program;
+      const program = visiblePanes.find(p => p.tab === c.id && p.program?.agent)?.program ?? visiblePanes.find(p => p.tab === c.id)?.program;
+      const states = activity.get(c.id) ?? new Set([c.status]);
       const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
@@ -274,14 +307,12 @@ export default class Tabs extends View {
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "my-menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
+        .child(tabIcon(program, states, t))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
-        .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); closeTab(c.id, cx); }).child(svg("mods/pane/close.svg").size(12))));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
-    railToHidden(sidebar);
+    const rail = !sidebar?.hidden && w?.platform === "macos" && sidebar?.size?.px < 160;
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
@@ -302,14 +333,17 @@ export default class Tabs extends View {
           else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
         }).child(svg(icon).size(14)).child(label);
     };
-    // workspace-chrome already draws sidebar-toggle while the sidebar is open.
-    // This copy only appears once the sidebar is hidden, so the two never sit side by side.
     const mark = hostBadge(t, space, this.localHost);
+    // On macOS the traffic lights replace the brand button in the narrow rail.
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
-      .when(Boolean(sidebar?.hidden), el => el.child(button("sidebar-toggle", svg("mods/workspace-chrome/sidebar.svg").size(15), () => run("layout.toggle", { id: "sidebar" }))
-        .tooltip("Show sidebar")))
+      .when(Boolean(sidebar?.hidden || rail), el => el.child(button("sidebar-toggle", svg("mods/workspace-chrome/sidebar.svg").size(15), () => {
+        if (!rail) return run("layout.toggle", { id: "sidebar" });
+        const saved = shared("sidebar.width");
+        setShared("sidebar.collapsed", false);
+        run("layout.resize", { id: "sidebar", px: saved >= 200 ? saved : 268 });
+      }).tooltip(rail ? "Expand sidebar" : "Show sidebar")))
       .when(Boolean(mark), el => el.child(mark))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })))

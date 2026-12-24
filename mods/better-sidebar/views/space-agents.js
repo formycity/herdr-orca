@@ -9,7 +9,7 @@ import { nextInlineAgents } from "./toggle-agents.js";
 import { TEXT, Icon, MachineTag } from "./ui.js";
 import { renameSession, kidStatus, duration, icon, statusMark, statusSlot, agentTreeForRender } from "./agents.js";
 import { derivedStatus, mostUrgent, idleSinceMs, DEFAULT_SLEEP_AFTER_MS } from "./agent-sleep.js";
-import { agentTrees, foreignMachine, subAgentTooltip, subMachineTooltip } from "./agent-tree.js";
+import { agentTrees, topLevelAgents, foreignMachine, subAgentTooltip, subMachineTooltip } from "./agent-tree.js";
 import { agentTitleContext, agentTooltip, resolveAgentTitle } from "./agent-title.js";
 import { dismissHoverCard } from "./card.js";
 
@@ -26,38 +26,58 @@ export function readAgents(view) {
   const all = snapshot?.all ?? terminals();
   const status = new Map(listed.map((a) => [a.address, a.status]));
   const byAddress = new Map(all.map((terminal) => [terminal.address, terminal]));
-  const topLevel = [];
+  const topLevel = topLevelAgents(listed, status, byAddress);
   const bySpace = new Map();
   const tree = snapshot?.tree ?? agentTrees(all);
-  // A sub-agent kept as a pane shows under its parent, not as its own agent.
-  for (const a of listed) {
-    if (status.has(byAddress.get(a.address)?.parent)) continue;
-    topLevel.push(a);
-    bySpace.set(a.space, [...(bySpace.get(a.space) ?? []), a]);
+  for (const a of topLevel) {
+    if (!bySpace.has(a.space)) bySpace.set(a.space, []);
+    bySpace.get(a.space).push(a);
   }
-  return { names: snapshot?.names, listed, status, bySpace, byAddress, topLevel, tree, paneOf: new Map(listed.map((a) => [a.address, a.pane])) };
+  return {
+    all, terminalPanes: snapshot?.paneOf, activity: new Map(), names: snapshot?.names,
+    listed, status, bySpace, byAddress, topLevel, tree,
+    paneOf: new Map(listed.map((a) => [a.address, a.pane])),
+  };
 }
 
-// Counts for a set of spaces: agents, sub-agents, how many need you, the most urgent state.
-export function tally(view, spaceIds, statusOf) {
+// A render owns this cache. A pin, row and folded group can all ask about
+// the same workspace without walking its descendants again.
+export function spaceActivity(view, id) {
+  // A folder header can render before its first refresh.
+  if (!view?.bySpace) return { count: 0, subs: 0, blocked: 0, working: 0, top: null };
+  const cached = view.activity?.get(id);
+  if (cached) return cached;
+  const members = view.bySpace.get(id) ?? [];
+  const statuses = [];
+  let blocked = 0, working = 0, subs = 0;
+  const add = status => {
+    statuses.push(status);
+    if (status === "blocked") blocked++;
+    if (status === "working") working++;
+  };
+  for (const a of members) {
+    add(a.status);
+    for (const { t } of view.tree(a.address)) {
+      add(kidStatus(t, view.status));
+      subs++;
+    }
+  }
+  const result = { count: members.length, subs, blocked, working, top: mostUrgent(statuses) };
+  view.activity?.set(id, result);
+  return result;
+}
+
+export function tally(view, spaceIds) {
   let count = 0, subs = 0, blocked = 0, working = 0;
   const statuses = [];
-  // Called from a folder header before the first refresh, or with an older view shape: count nothing.
-  if (!view?.bySpace) return { count, subs, blocked, working, top: mostUrgent(statuses) };
-  for (const id of spaceIds)
-    for (const a of view.bySpace.get(id) ?? []) {
-      count++;
-      statuses.push(statusOf ? statusOf(a) : a.status);
-      if (a.status === "blocked") blocked++;
-      if (a.status === "working") working++;
-      for (const s of view.tree(a.address)) {
-        const st = kidStatus(s.t, view.status);
-        subs++;
-        statuses.push(st);
-        if (st === "blocked") blocked++;
-        if (st === "working") working++;
-      }
-    }
+  for (const id of new Set(spaceIds)) {
+    const activity = spaceActivity(view, id);
+    count += activity.count;
+    subs += activity.subs;
+    blocked += activity.blocked;
+    working += activity.working;
+    statuses.push(activity.top);
+  }
   return { count, subs, blocked, working, top: mostUrgent(statuses) };
 }
 
@@ -88,8 +108,8 @@ export class SpaceAgents {
   }
 
   // Read once per render; done and idle count as one state for the elapsed time.
-  refresh(spaceList) {
-    this.view = readAgents("spaces");
+  refresh(spaceList, snapshot) {
+    this.view = snapshot ?? readAgents("spaces");
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
     this.shown = focused()?.agent;
     this.spaceMachines = new Map(spaceList.map((sp) => [sp.id, sp.machine ?? null]));
@@ -162,11 +182,12 @@ export class SpaceAgents {
 
   // A folded space's line: "2 agents · 3 sub" and the most urgent state.
   summary(spaceIds, t) {
-    const { count, subs, top } = tally(this.view, spaceIds, (a) => this.shownStatus(a, this.view.tree(a.address)));
+    const { count, subs, top } = tally(this.view, spaceIds);
     if (!count) return null;
     const text = `${count} agent${count === 1 ? "" : "s"}${subs ? ` · ${subs} sub` : ""}`;
     return h_flex().flex_none().gap(5).items_center().text_size(TEXT.caption).text_color(t.muted)
-      .child(text).child(statusMark(t, top));
+      .child(text)
+      .when(top === "idle" || top === "sleep", el => el.child(statusMark(t, spaceIds.every(id => this.quiet(id)) ? "sleep" : top)));
   }
 
   // A folded folder's line: how many need you, then how many are working.

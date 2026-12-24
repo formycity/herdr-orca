@@ -1,3 +1,4 @@
+import { pinPosition, RAIL_WIDTH } from "./sidebar-width.js";
 import { workspaceRows } from "./workspace-rows.js";
 // The spaces list: the branch and PR status under each name, nested worktrees.
 // Repository facts follow each space's first terminal.
@@ -37,7 +38,7 @@ import { TEXT, Icon, IconButton, Badge } from "./ui.js";
 import { HOVER_KEY, LIVE_KEY, PORTS_KEY } from "./card.js";
 import { noteOf, openNote } from "./notes.js";
 import { statusMark } from "./agents.js";
-import { SpaceAgents } from "./space-agents.js";
+import { SpaceAgents, spaceActivity, tally } from "./space-agents.js";
 import { ORDER_KEY } from "./space-nav.js";
 import { groupTint, readGroups, groupsOn, isFolded, setFold, toggleFold, fileUnder, newGroupWith, openNameDialog, openProjectPicker, openGroupMenu, decorateFolderHeader } from "./groups.js";
 import { attachFolderWorker, readMachines, refreshMachine, reloadMachine, migrateShared, unitMachineOf, dueRetries, retryWrite, reapStaleOps } from "./folders.js";
@@ -698,7 +699,7 @@ export class Spaces {
 
   // The scrollbar thumb, drawn by hand since the list scrolls itself; drag it to scroll.
   thumb({ top, size, scale }, t) {
-    return div().id("spaces-thumb").absolute().right(2).top(top).w(6).h(size).rounded(3).bg(t.dim + "66")
+    return div().id("spaces-thumb").absolute().right(6).top(top).w(6).h(size).rounded(3).bg(t.dim + "66")
       .on_mouse_down("left", (event, cx) => {
         cx.stop_propagation();
         if (!scale) return;
@@ -1931,10 +1932,26 @@ export class Spaces {
   }
 
   workspaceIcon(w, g, tree, t) {
-    return tree ? Icon("branch", 13).text_color(t.dim) : this.avatar(w, t, g);
+    const icon = tree ? Icon("branch", 13).text_color(t.dim) : this.avatar(w, t, g);
+    const activity = this.agentsHidden(w, g)
+      ? tally(this.agents.view, this.coveredSpaces(w, g))
+      : spaceActivity(this.agents.view, w.id);
+    return this.badges(h_flex().relative().flex_none().size(18).items_center().justify_center().child(icon), activity, t, true);
   }
 
-  pinnedBar(t, listed, ids) {
+  badges(box, { top, working }, t, small = false) {
+    const edge = small ? -4 : -1;
+    if (top === "blocked") box.child(h_flex().absolute().right(edge).top(edge)
+      .size(small ? 10 : 13).rounded_full().items_center().justify_center().bg(t.blocked)
+      .text_color(t.chrome).text_size(small ? 9 : 11).font_bold().child("!"));
+    else if (top === "done") box.child(div().absolute().right(edge).top(edge)
+      .size(small ? 7 : 9).rounded_full().border(1).border_color(t.chrome).bg(t.ansi4 || t.done));
+    if (working) box.child(h_flex().absolute().right(edge).bottom(edge).rounded_full().bg(t.chrome)
+      .child(Icon("spinner").size(small ? 10 : 13).text_color(t.working).spin(900)));
+    return box;
+  }
+
+  pinnedBar(t, liveAgents, ids, width = Infinity) {
     if (!Array.isArray(ids) || !ids.length) return null;
     // Keep unavailable machines in storage so reconnecting restores their shortcuts.
     const live = new Map(spaces().map(w => [w.id, w]));
@@ -1944,22 +1961,33 @@ export class Spaces {
     // Use projectOf's machine-aware lookup even when the Agents tab is
     // showing and no workspace list frame exists.
     const style = { settings: this.projectSettings, colors: shared("space.colors") ?? {} };
-    const working = new Set(listed.filter(a => a.status === "working").map(a => a.space));
-    return h_flex().id("workspace-pins").flex_none().w_full().max_h(142).overflow_y_scroll()
-      .flex_wrap().gap(4).px(6).py(5)
-      .children(pinned.map(w => {
+    const rail = width <= RAIL_WIDTH;
+    const moving = !rail && width < 180;
+    const bar = rail
+      ? v_flex().flex_1().min_h(0).items_center().gap(4).py(5)
+      : h_flex().flex_none().max_h(142).flex_wrap().gap(4).px(6).py(5);
+    const buttons = pinned.map((w, i) => {
         const g = this.git[checkouts.get(w.id).key];
-        const busy = working.has(w.id) || w.status === "working";
-        return h_flex().id(`workspace-pin-${w.id}`).relative().flex_none().size(40).rounded(9)
+        const box = h_flex().id(`workspace-pin-${w.id}`).relative().flex_none().size(Math.min(40, width - 6)).rounded(9)
+          .when(moving, el => {
+            const { x, y } = pinPosition(i, width);
+            return el.absolute().left(x).top(y);
+          })
           .items_center().justify_center().bg(w.active ? t.selected : t.raised)
           .cursor_pointer().hover(s => s.bg(t.hover))
           .tooltip([shownName(w, g, style.settings), w.machine, w.folder].filter(Boolean).join(" · "))
           .on_click(() => run("space.select", { id: w.id }))
           .on_mouse_down("right", () => this.menu(w))
-          .child(this.avatar(w, t, g, style, 28))
-          .when(busy, el => el.child(h_flex().absolute().right(-2).bottom(-2).rounded_full().bg(t.chrome)
-            .child(statusMark(t, "working"))));
-      }));
+          .child(this.avatar(w, t, g, style, 28));
+        return this.badges(box, spaceActivity(liveAgents, w.id), t);
+      });
+    if (moving) {
+      const h = pinPosition(pinned.length - 1, width).y + 45;
+      return v_flex().id("workspace-pins").w_full().min_h(0).overflow_y_scroll()
+        .child(div().relative().flex_none().w_full().h(h).children(buttons));
+    }
+    return bar.id("workspace-pins").w_full().overflow_y_scroll().children(buttons);
+
   }
 
   avatar(w, t, g, style = this.frame, size = 18) {
@@ -1988,14 +2016,16 @@ export class Spaces {
       .child([...w.name][0]?.toUpperCase() ?? "?");
   }
 
-  compact({ w, i }, t) {
+  compact(row, t) {
+    const { w, i } = row;
+    const { working, blocked, top } = tally(this.agents.view, this.rowIds(row));
     const badge = this.prBadge(w, t, true);
     return h_flex()
       .id(`space-${w.id}`)
       .h(26)
       .flex_none()
       .justify_center()
-      .gap(4)
+      .gap(badge && working ? 2 : 4)
       .when(w.active, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
       .on_mouse_down("right", () => this.menu(w))
@@ -2006,7 +2036,8 @@ export class Spaces {
           .child(String(i + 1)),
       )
       .when(Boolean(badge), (el) => el.child(badge))
-      .when(!badge, (el) => el.child(div().text_color(tone(t, w.status)).child(glyph(w.status))));
+      .when(working > 0, el => el.child(statusMark(t, "working")))
+      .when(blocked > 0 || (!badge && !working), el => el.child(div().text_color(tone(t, top)).child(glyph(top))));
   }
 
   // Share avatar colors with Herdr's own space menus. Do this during data
@@ -2027,7 +2058,7 @@ export class Spaces {
     if (changed) setShared("space.colors", kept);
   }
 
-  render() {
+  render(_cx, live) {
     const spaceList = spaces();
     const paneList = this.renderPanes ?? (this.renderPanes = panes());
     const groups = readGroups();
@@ -2037,20 +2068,22 @@ export class Spaces {
       inline: true, colors: shared("space.colors") ?? {},
     };
     try {
-      return this.renderFrame(spaceList, groups);
+      return this.renderFrame(spaceList, groups, live);
     } finally {
       this.frame = null;
     }
   }
 
-  renderFrame(spaceList, groups) {
+  renderFrame(spaceList, groups, live) {
     const hover = shared(HOVER_KEY) ?? {};
     if (this.card && hover.overlay !== this.card.id) this.card = null;
     const t = theme();
     const zoom = settings().zoom || 1;
     const layoutWidth = this.widthWin == null ? findNode(layout(), "sidebar")?.size?.px : undefined;
-    const { collapsed, contentH, viewH } = readScroll(this, zoom, layoutWidth);
-    this.agents.refresh(spaceList);
+    const { collapsed: narrow, contentH, viewH } = readScroll(this, zoom, layoutWidth);
+    // The combined sidebar fades the full list away. Only a standalone list needs a rail.
+    const collapsed = !live && narrow;
+    this.agents.refresh(spaceList, live);
     const rows = this.grouped(t, collapsed);
     this.scrollToActive(spaceList, viewH, zoom);
     this.clampScroll(contentH, viewH);
@@ -2065,7 +2098,7 @@ export class Spaces {
       .text_size(TEXT.body)
       .on_size_change((size, cx) => {
         this.widthWin = size.width;
-        if (collapsed !== (size.width / (settings().zoom || 1) < 160)) cx.notify();
+        if (!live && collapsed !== (size.width / (settings().zoom || 1) < 160)) cx.notify();
       })
       .on_mouse_up("left", (_e, cx) => {
         if (this.pressed == null && !this.dragging) return;

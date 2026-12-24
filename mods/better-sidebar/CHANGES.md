@@ -1,11 +1,24 @@
 # Changes in this copy
 
+### Sidebar width and badges
+
+- Drag the right edge to resize freely. Release below 160 px to fold to a 76 px column of pinned workspaces. Double-click the edge to restore the previous width.
+- Workspace icons and tabs show an exclamation mark when an agent needs attention or a blue dot for unread results. The spinner stays visible while other work continues. Reading one result leaves other unread results intact.
+
+### Workspace activity
+
+- Pins, workspace rows and folder counts share the live Agents tree. A working helper counts once under its top-level agent, even across machines or through a parent without a pane. Stale workspace status no longer keeps a spinner running.
+- Agents uses the same ancestor chain for section counts. A grandchild with a pane stays reachable under its parent, through its own pin and on the narrow rail. Detaching it restores its independent row.
+- A folded repository includes its hidden worktrees. Each pin shows only its own workspace. Working indicators can appear alongside blocked alerts and pull request badges. Agents priority sections and pinned-agent ordering stay unchanged.
+
+### Workspace shortcuts
+
 - Pin or unpin a workspace from its `my-menu` context menu. Icon shortcuts above both sidebar tabs follow pin order and show live working spinners. Pins follow their workspace across connected clients without changing list order. The strip disappears when no pinned workspace is available.
 
 ### Workspace pin storage
 
 - Each owner stores its bare workspace IDs in `data/workspace-pins.json` under its Herdr home. The sidebar uses the local app home and assumes the default `~/.config/herdr-app` on remote machines. A 28 px avatar sits in a 40 px button. Shortcuts wrap, scroll after three rows, and use the same project settings as the list. Only live workspaces on ready machines appear. Reconnecting reloads the owner's file.
-- Version 1 stores `pins` and `changed` maps. A positive pin value is the time in milliseconds, zero means unpinned. Each client sorts oldest first and uses live agent and space data for working indicators. Keep device clocks synchronized. Legacy `better-sidebar.pinned-spaces` arrays supply missing entries in their original order when the owner becomes available. Zero entries prevent old clients from restoring removed pins.
+- Version 1 stores `pins` and `changed` maps. A positive pin value is the time in milliseconds, zero means unpinned. Each client sorts oldest first and uses live agent and terminal data for working indicators. Keep device clocks synchronized. Legacy `better-sidebar.pinned-spaces` arrays supply missing entries in their original order when the owner becomes available. Zero entries prevent old clients from restoring removed pins.
 - The sidebar reads files with Herdr's native API every three seconds and on changes to the connected machines or menu queue. Remote home discovery is cached. Only writes require Python 3 with POSIX file locking on the owner. Writers compare the original contents under lock and atomically replace the file. Conflicts retry from fresh data. Failed reads and invalid files are never treated as permission to overwrite them.
 - The shared `better-sidebar.pin-requests` queue survives popup closure and restarts. The sidebar acknowledges completed requests by ID and timestamp. The `better-sidebar.pin-order` menu mirror is local to each client.
 

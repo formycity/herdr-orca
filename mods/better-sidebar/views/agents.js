@@ -2,6 +2,7 @@
 // name prefix. Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 // A viewed done agent stays in Done until left.
 
+import { toggleSidebar } from "./sidebar-grip.js";
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
@@ -16,7 +17,6 @@ import {
   shared,
   setShared,
   setAgentOrder,
-  window,
   layout,
   settings,
   checking,
@@ -26,7 +26,7 @@ import { findNode, hasSpacesView } from "./find-node.js";
 import { SIZE, TEXT, Icon, IconButton, GroupHeader, Menu, MenuLabel, MenuOption, MachineTag } from "./ui.js";
 import { clampOffset, rowWindow, thumbGeometry } from "./row-window.js";
 import { renderBatch } from "./render-batch.js";
-import { agentTrees, applyAdopted, terminalMachine, foreignMachine, subAgentTooltip, subMachineTooltip } from "./agent-tree.js";
+import { agentTrees, topLevelAgents, applyAdopted, terminalMachine, foreignMachine, subAgentTooltip, subMachineTooltip } from "./agent-tree.js";
 import {
   sharedMachine,
   singleWorkspaceEntry,
@@ -91,19 +91,6 @@ export const agentTreeForRender = renderBatch(() => {
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = (currentLayout) => (findNode(currentLayout, "sidebar")?.size?.px ?? Infinity) < 160;
-
-// To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
-function toggleSidebar() {
-  const width = findNode(layout(), "sidebar")?.size?.px;
-  const collapsed = (width ?? Infinity) < 160;
-  if (!collapsed) setShared("sidebar.width", width);
-  // Mods edited before the rail went by width still read the flag.
-  setShared("sidebar.collapsed", !collapsed);
-  run("layout.resize", {
-    id: "sidebar",
-    px: collapsed ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44,
-  });
-}
 
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
 // blocked. It's never done: it reports to its parent, and the parent's done is the news.
@@ -514,10 +501,10 @@ export class Agents {
     return statusMark(t, a.status, compact);
   }
 
-  render() {
+  render(_cx, live) {
     const t = theme();
     const currentLayout = layout();
-    const view = this.readView(narrow(currentLayout));
+    const view = this.readView(!live && narrow(currentLayout), live);
     // A spaces list in the layout owns agent order (views/spaces.js).
     if (!hasSpacesView(currentLayout)) setAgentOrder(view.list.map((a) => a.address));
     return v_flex()
@@ -583,7 +570,7 @@ export class Agents {
   }
 
   scrollbar({ size, top, scale }, t) {
-    return div().id("ag-scrollbar").absolute().right(2).top(0).bottom(0).w(8)
+    return div().id("ag-scrollbar").absolute().right(6).top(0).bottom(0).w(8)
       .on_mouse_down("left", (event, cx) => {
         if (event.local_position == null) return;
         const zoom = settings().zoom || 1;
@@ -601,34 +588,32 @@ export class Agents {
   // ── What to show ──────────────────────────────────────────────────────────
 
   // Everything one render needs: the agents in order, in their groups.
-  readView(collapsed) {
+  readView(collapsed, live) {
     const sort = sortOf();
-    const { all, tree, names } = agentTreeForRender("agents");
+    const { all, tree, names } = live ?? agentTreeForRender("agents");
     const now = Date.now();
     this.now = now;
-    const listedAgents = agents();
-    this.listed = new Map(listedAgents.map((a) => [a.address, a.status]));
-    this.paneOf = new Map(listedAgents.map((a) => [a.address, a.pane]));
+    const listedAgents = live?.listed ?? agents();
+    this.listed = live?.status ?? new Map(listedAgents.map((a) => [a.address, a.status]));
+    this.paneOf = live?.paneOf ?? new Map(listedAgents.map((a) => [a.address, a.pane]));
     const tabChangedAt = new Map();
     for (const sp of spaces()) for (const tab of sp.tabs ?? []) tabChangedAt.set(tab.id, tab.changed_at);
     this.tabChangedAt = tabChangedAt;
     this.track(listedAgents, now, tabChangedAt);
     this.hold(listedAgents);
     this.prunePins(all);
-    // A sub-agent with a pane shows nested under its listed parent, not twice. The rail has no nesting.
-    const byAddress = new Map(all.map((terminal) => [terminal.address, terminal]));
-    const isTopLevel = (a) => !this.listed.has(byAddress.get(a.address)?.parent);
-    const topLevel = listedAgents.filter(isTopLevel);
-    const unordered = collapsed
-      ? listedAgents
-      : listedAgents.filter((a) => this.pins.includes(a.address) || isTopLevel(a));
-
+    const byAddress = live?.byAddress ?? new Map(all.map((terminal) => [terminal.address, terminal]));
+    const topLevel = live?.topLevel ?? topLevelAgents(listedAgents, this.listed, byAddress);
+    // A pinned descendant keeps its shortcut. The flat rail also needs every
+    // pane, while expanded sections already count descendants under a root.
+    const pins = new Map(this.pins.map(address => [address, null]));
+    if (pins.size) for (const a of listedAgents) if (pins.has(a.address)) pins.set(a.address, a);
+    const pinned = [...pins.values()].filter(Boolean);
+    const unordered = (collapsed ? listedAgents : topLevel).filter(a => !pins.has(a.address));
     const byPriority = sort.id === "priority";
     this.tree = tree;
     const urgency = this.urgencies(unordered, tree);
-    const ordered = byPriority ? this.byUrgency(unordered, urgency) : unordered;
-    const pinned = this.pins.map((p) => ordered.find((a) => a.address === p)).filter(Boolean);
-    const unpinned = ordered.filter((a) => !this.pins.includes(a.address));
+    const unpinned = byPriority ? this.byUrgency(unordered, urgency) : unordered;
 
     const folderPaths = shared("better-sidebar.space-folder-paths") ?? {};
     const titleContext = agentTitleContext(spaces(), byAddress, topLevel, folderPaths);

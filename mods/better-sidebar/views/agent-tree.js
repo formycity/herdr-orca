@@ -13,6 +13,28 @@ export function applyAdopted(terminals, adopted, shown) {
   });
 }
 
+export function topLevelAgents(listed, status, byAddress) {
+  // The tree includes live descendants even when an intermediate helper has
+  // no pane. A listed grandchild must not also start a second workspace tree.
+  const nested = new Map();
+  function hasListedAncestor(address) {
+    let parent = byAddress.get(address)?.parent;
+    if (!parent) return false;
+    if (status.has(parent)) return true;
+    const path = new Set();
+    while (parent && !status.has(parent) && !nested.has(parent)) {
+      const terminal = byAddress.get(parent);
+      if (terminal?.state !== "live" || path.has(parent)) return false;
+      path.add(parent);
+      parent = terminal.parent;
+    }
+    const found = status.has(parent) || nested.get(parent) === true;
+    for (const id of path) nested.set(id, found);
+    return found;
+  }
+  return listed.filter(a => !hasListedAncestor(a.address));
+}
+
 export function agentTrees(terminals) {
   const children = new Map();
   for (const terminal of terminals) {

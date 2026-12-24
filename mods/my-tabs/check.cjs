@@ -1,4 +1,4 @@
-// node mods/my-tabs/check.cjs: sidebar button, rail-to-hide, and the workspace host capsule.
+// node mods/my-tabs/check.cjs: sidebar button, pinned rail, and the workspace host capsule.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -38,7 +38,7 @@ function icons(node, out = []) {
 const childIds = (node) => (node?.items ?? []).map((item) => item?.key).filter(Boolean);
 
 const state = {}, calls = [], pending = [], notices = [], execCalls = [], sharedWrites = [];
-let sidebar, paneList = [], termList = [], focusState = null, spaceList = [], runHook = null;
+let sidebar, agentList = [], paneList = [], termList = [], focusState = null, spaceList = [], runHook = null;
 let checkingFlag = false;
 let execImpl = () => ({ code: 1, stdout: "", stderr: "" });
 const themeColors = {
@@ -57,7 +57,7 @@ const env = {
     calls.push([name, copy]);
     if (runHook) runHook(name, copy);
   },
-  spaces: () => spaceList, panes: () => paneList, terminals: () => termList, focused: () => focusState,
+  agents: () => agentList, spaces: () => spaceList, panes: () => paneList, terminals: () => termList, focused: () => focusState,
   openOverlay() {},
   exec: (cmd, args) => {
     execCalls.push([cmd, args == null ? args : JSON.parse(JSON.stringify(args))]);
@@ -90,6 +90,28 @@ for (const [name, label] of [["automations", "Automations"], ["better-config", "
   assert.deepEqual(calls.pop(), ["mod.open", { name }]);
 }
 
+// Attention and work can coexist. Reading a result clears only that agent.
+spaceList = [{ id: "s1", active: true, tabs: [{ id: "ta", name: "A" }, { id: "tb", name: "B" }] }];
+agentList = [
+  { address: "a", tab: "ta", status: "done" },
+  { address: "b", tab: "tb", status: "done" },
+  { address: "c", tab: "ta", status: "blocked" },
+];
+termList = [{ address: "helper", state: "live", parent: "a", status: "working" }];
+const tab = id => find(tabs.render(), "tab-" + id);
+const unread = n => n?.style?.bg === "#done" || Boolean(n?.items?.some(unread));
+assert(texts(tab("ta")).includes("!"));
+assert(!unread(tab("ta")));
+assert(icons(tab("ta")).some(n => n.style.spin === 900));
+assert(unread(tab("tb")));
+assert(!icons(tab("tb")).some(n => n.style.spin === 900));
+agentList[2].status = "idle";
+assert(unread(tab("ta")));
+agentList[0].status = "idle";
+assert(!unread(tab("ta")));
+assert(unread(tab("tb")));
+agentList = []; termList = []; spaceList = [];
+
 // Hidden: the button is still there, to show it again, and it toggles the sidebar.
 calls.length = 0;
 sidebar = { id: "sidebar", hidden: true, size: { px: 268 } };
@@ -99,18 +121,19 @@ assert.deepEqual(calls, [], "hidden is left alone");
 button.handlers.on_click();
 assert.deepEqual(calls, [["layout.toggle", { id: "sidebar" }]]);
 
-// Herdr's brand button made a rail: hidden instead, back at the width it saved.
+// Narrow widths must stay visible, even mid-drag. Only a click restores width.
 calls.length = 0;
 state["sidebar.width"] = 300;
-sidebar = { id: "sidebar", size: { px: 76 } };
-tabs.render();
-assert.deepEqual(calls, [["layout.resize", { id: "sidebar", px: 300 }], ["layout.hide", { id: "sidebar" }]]);
-
-// An old saved rail with no width to go back to: the layout's default.
-calls.length = 0;
+for (const px of [159, 120, 76, 44]) {
+  sidebar = { id: "sidebar", size: { px } };
+  button = find(tabs.render(), "sidebar-toggle");
+  assert.deepEqual(calls, []);
+}
+button.handlers.on_click();
+assert.deepEqual(calls.pop(), ["layout.resize", { id: "sidebar", px: 300 }]);
 delete state["sidebar.width"];
-tabs.render();
-assert.equal(calls[0][1].px, 268);
+button.handlers.on_click();
+assert.deepEqual(calls.pop(), ["layout.resize", { id: "sidebar", px: 268 }]);
 
 (async () => {
   // Cycle panes strictly within the active tab, wrapping at both ends.

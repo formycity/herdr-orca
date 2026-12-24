@@ -46,7 +46,7 @@ const host = {
   spaces: () => structuredClone(data),
   panes: () => [],
   agents: () => [],
-  terminals: () => [],
+  terminals: () => { terminalReads++; return structuredClone(liveTerminals); },
   keys: () => [],
   machines: () => [{ name: null, layout: "ready", online: true }],
   layout: () => ({ id: "sidebar", size: { px: width } }),
@@ -85,6 +85,7 @@ let local = 0,
   remote = "lab",
   connected = false,
   available = true,
+  liveTerminals = [], terminalReads = 0,
   liveAgents = [],
   jobs = [],
   ticks = [],
@@ -280,11 +281,100 @@ async function test() {
   assert(!busy());
   data[1].status = "working";
   draw();
+  assert(!busy(), "stale workspace status alone is not work");
+  const sp = app.sidebar.spaces;
+  const spinsIn = n => walk(n).filter(x => op(x, "spin") === 900).length;
+  const hasBlocked = n => walk(n).some(x => op(x, "text_color") === "blocked" || x.kids.includes("Needs you") || (op(x, "bg") === "blocked" && x.kids.includes("!")));
+  liveAgents = [{ address: "a", space: "s1", tab: "t1", status: "idle", app: "codex" }];
+  liveTerminals = [
+    { address: "a", state: "live", status: "idle" },
+    { address: "b", state: "live", parent: "a", status: "idle" },
+    { address: "lab/c", state: "live", parent: "b", status: "working" },
+  ];
+  terminalReads = 0;
+  draw();
+  assert.equal(terminalReads, 1);
   assert(busy());
+  assert.equal(spinsIn(find("space-s1")), 1);
+  const unread = n => walk(n).some(x => op(x, "bg") === "ansi4");
+  liveAgents.push({ address: "other", space: "s1", tab: "another", status: "done" });
+  liveAgents[0].status = "done";
+  draw();
+  assert(unread(find(pin)) && unread(find("space-s1")) && busy());
+  liveAgents[0].status = "idle";
+  draw();
+  assert(unread(find(pin)), "another tab is still unread");
+  liveAgents.pop();
+  draw();
+  assert(!unread(find(pin)) && busy());
+  liveAgents.push({ address: "lab/c", space: "s0", tab: "t0", status: "working", app: "codex" });
+  liveTerminals.push({ address: "d", state: "live", parent: "a", status: "error" });
+  sp.agentsFolded.add("s1");
+  draw();
+  assert.equal(spinsIn(find("space-s0")), 0);
+  assert.equal(spinsIn(find("space-s1")), 1);
+  assert(hasBlocked(find("space-s1")));
+  const group = sp.agents.folderSummary(["s0", "s1", "s1"], host.theme());
+  assert(hasBlocked(group));
+  assert(walk(group).some(x => x.kids.includes("1 working")));
+  assert(walk(find(pin)).some(x => op(x, "bg") === "blocked" && x.kids.includes("!")));
+  liveAgents[0].status = "done";
+  draw();
+  assert(!unread(find(pin)) && busy(), "blocked wins over unread while work continues");
+  liveAgents[0].status = "idle";
+  width = 54;
+  sp.checkoutPRs = w => w.id === "s1" ? [{ number: 8, repository: "a/b", state: "OPEN" }] : [];
+  tree = sp.render(cx); // Standalone spaces view still supports compact rows.
+  assert(ids(find("space-s1")).some(k => k.startsWith("space-pr-s1")));
+  assert(hasBlocked(find("space-s1")));
+  assert.equal(spinsIn(find("space-s1")), 1);
+  delete sp.checkoutPRs;
+  width = 280;
+  draw();
+  sp.agentsFolded.clear();
+  click(find("tab-agents"));
+  terminalReads = 0;
+  draw();
+  assert.equal(terminalReads, 1);
+  assert(busy());
+  const agentsView = app.sidebar.agents;
+  const addresses = rows => Array.from(rows, a => a.address);
+  const checkWorking = view => {
+    const group = view.groups.find(g => g.status === "working");
+    assert.deepEqual(addresses(group.members), ["a"]);
+    const header = agentsView.groupHeader(group, 0, view, host.theme());
+    assert(walk(header).some(n => n.kids.includes("1")), "one working grandchild, counted once");
+  };
+  liveTerminals.pop(); // Remove the blocked sibling so the family enters Working.
+  draw();
+  assert(walk(find("sec-2")).some(n => n.kids.includes("1")), "shared sidebar snapshot counts one worker");
+  checkWorking(agentsView.readView(false));
+  assert.deepEqual(addresses(agentsView.readView(true).list).sort(), ["a", "lab/c"]);
+  agentsView.pins = ["lab/c"];
+  draw();
+  const pinnedView = agentsView.readView(false);
+  assert.deepEqual(addresses(pinnedView.groups.find(g => g.id === "pinned").members), ["lab/c"]);
+  checkWorking(pinnedView);
+  agentsView.pins = [];
+  liveTerminals[2].parent = null;
+  draw();
+  assert.deepEqual(addresses(agentsView.readView(false).list).sort(), ["a", "lab/c"]);
+  liveTerminals[2].parent = "b";
+  console.log("PASS Agents counts a pane-owning grandchild once and keeps pinned, rail and independent entries");
+  liveAgents[1].status = "idle";
+  draw();
+  assert(!busy(), "listed idle beats raw working and stale workspace status");
+  liveAgents.pop();
+  liveTerminals[2].state = "exited";
+  draw();
+  assert(!busy());
+  click(find("tab-workspaces"));
+  liveTerminals = [];
+  liveAgents = [];
   data[1].status = "idle";
   draw();
   assert(!busy());
-  console.log("PASS working -> idle");
+  console.log("PASS nested helpers counted once, mixed status, rail PR, stale status and one tree per render");
   const [gone] = data.splice(1, 1);
   draw();
   empty();
@@ -303,11 +393,20 @@ async function test() {
   find(pin);
   find("tab-workspaces");
   assert(!ids(tree).includes("spaces-content"));
-  width = 54;
-  draw();
-  find(pin);
-  click(find("tab-workspaces"));
+  for (width of [180, 150, 120, 76, 54]) {
+    draw();
+    find(pin);
+    find("sidebar-grip");
+    assert.equal(ids(tree).includes("sidebar-tabs"), width > 76);
+    if (width <= 76) {
+      assert.deepEqual(find(bar).kids.map(id), [pin, "workspace-pin-s0"]);
+      assert(!ids(tree).includes("ag-list"));
+      assert(!ids(tree).includes("spaces-content"));
+    }
+  }
   width = 280;
+  draw();
+  click(find("tab-workspaces"));
   draw();
   console.log("PASS Agents and narrow sidebar");
   await toggle(pin, "Unpin workspace");

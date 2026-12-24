@@ -1,3 +1,4 @@
+import { sidebarGrip } from "./sidebar-grip.js";
 // The sidebar's last lines, as Herdr's own footer: Settings (with the agents list
 // toggle at its right end) and Add machine.
 import { div, svg } from "gpui-kit";
@@ -17,12 +18,17 @@ export class Footer {
       .text_color(dim ? t.dim : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
       .on_click(action).child(svg(`mods/workspace-chrome/${icon}.svg`).size(14).flex_none())
       .when(!collapsed, (el) => el.child(div().child(label)));
-    return v_flex().id("sidebar-footer").size_full().bg(t.chrome).border_t(1).border_color(t.border).px(8).pt(4).pb(8).text_size(13)
+    if (collapsed) return v_flex().id("sidebar-footer").size_full().relative().bg(t.chrome)
+      .items_center().justify_center()
+      .child(row("settings", "settings", "Settings", false, () => run("app.settings")).tooltip("Settings"))
+      .child(sidebarGrip(this, t));
+    return v_flex().id("sidebar-footer").size_full().relative().bg(t.chrome).border_t(1).border_color(t.border).px(8).pt(4).pb(8).text_size(13)
       .child(h_flex().items_center()
         .child(row("settings", "settings", "Settings", false, () => run("app.settings")).flex_1().min_w(0)
           .when(Boolean(updates().app.ready), (el) => el.child(div().size(6).rounded_full().bg(t.accent))))
         .when(!collapsed, (el) => el.child(this.summary(t))))
-      .child(row("machine", "plus", "Add machine", true, () => run("mod.open", { name: "machine-add" })));
+      .child(row("machine", "plus", "Add machine", true, () => run("mod.open", { name: "machine-add" })))
+      .child(sidebarGrip(this, t));
   }
 
   // "6 agents · 3 need you" while agents show in spaces; the orange part goes to the first.
