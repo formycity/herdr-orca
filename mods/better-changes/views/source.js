@@ -2,7 +2,7 @@ import { syncAction, primaryAction, actionLabel } from "../git/actions.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, TextareaState } from "gpui-base";
 import { spaces, exec, appHome, theme, openOverlay, shared, setShared } from "herdr";
-import { pathKey, python } from "../portable.js";
+import { pathKey, python, gitAIChoice } from "../portable.js";
 import { TextButton, TextBox, Message, Icon, SplitButton, Menu, MenuOption, MenuDivider } from "./ui.js";
 
 const reviewName = s => s?.provider === "GitLab" ? "MR" : "PR";
@@ -174,6 +174,10 @@ export const sourceMethods = {
     }
   },
 
+  aiChoice(action) {
+    return gitAIChoice(shared("orca.git-ai"), this.sourceState?.projectRoot, action);
+  },
+
   sourceAction(action, cx) {
     const { root, context, sourceState: s, prForm: form, messageRevision } = this;
     if (!s || this.busy || !this.isCurrent(context)) return;
@@ -186,6 +190,15 @@ export const sourceMethods = {
       return;
     }
     const data = { ...s, action, merge: this.merge };
+    if (action === "message" || action === "description") {
+      const choice = this.aiChoice(action);
+      if (choice.cli === "off") {
+        this.note = "请先在插件设置的「Git 与 AI」中启用此功能";
+        cx.notify();
+        return;
+      }
+      Object.assign(data, choice);
+    }
     if (form) Object.assign(data, {
       base: form.base.value().trim(), title: form.title.value(), body: form.body.value(), draft: form.draft,
     });
@@ -455,7 +468,8 @@ export const sourceMethods = {
       .child(TextBox({ id: "pr-body", label: "描述", state: f.body, height: 180 }))
       .child(row().child(TextButton({ id: "draft-pr", label: f.draft ? "✓ 草稿" : "草稿", active: f.draft,
         onClick: cx => { if (!this.busy) { f.draft = !f.draft; cx.notify(); } } }))
-        .child(stretch()).child(this.sourceButton("description", "✦ AI 生成", !!f.base.value().trim())));
+        .child(stretch()).when(this.aiChoice("description").cli !== "off", el =>
+          el.child(this.sourceButton("description", "✦ AI 生成", !!f.base.value().trim()))));
     if (this.note || this.feedback || this.merge || this.busy) panel.child(this.renderStatus());
     if (this.merge) return panel;
     return panel.child(SplitButton({ id: "submit-pr", icon: action === "publish" ? "push" : action || "branch",

@@ -61,7 +61,7 @@ class Migration(unittest.TestCase):
                 marker = str((path / ".git").stat().st_ino)
                 if name == "seal":
                     git("update-ref", "refs/remotes/origin/seal", "HEAD")
-                def ai(_):
+                def ai(_, choice):
                     if name == "puffin":
                         git("-C", str(path), "branch", "-m", "manual")
                     return "fix/duplicate-scans"

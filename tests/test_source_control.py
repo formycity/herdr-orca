@@ -26,6 +26,14 @@ class GitFlow(unittest.TestCase):
         git("push", "-u", "origin", "main")
         git("switch", "-c", "feat/demo")
 
+    def test_project_shared_by_worktrees(self):
+        main = snapshot()["projectRoot"]
+        git("worktree", "add", "-b", "topic", "../new folder")
+        os.chdir("../new folder")
+        state = snapshot()
+        self.assertTrue(state["linked"])
+        self.assertEqual(state["projectRoot"], main)
+
     def identity(self):
         git("config", "user.name", "Test")
         git("config", "user.email", "test@example.invalid")
@@ -97,7 +105,7 @@ class GitFlow(unittest.TestCase):
         Path(".env").write_text("EXCLUDE_ME")
         Path("demo").write_text("token = hidden_value\nvisible")
         git("add", ".")
-        with patch.object(sc, "ask_codex", return_value="feat: demo") as ai:
+        with patch.object(sc.ai_text, "ask", return_value="feat: demo") as ai:
             self.assertEqual(self.act("message")["title"], "feat: demo")
             prompt = ai.call_args.args[0]
             self.assertIn("visible", prompt)

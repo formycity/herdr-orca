@@ -3,11 +3,11 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sqlite3
-import tempfile
 import subprocess
 import sys
+
+from ai_text import ask
 
 
 def canonical(path):
@@ -64,39 +64,21 @@ Output ONLY prefix/short-english-description in lowercase ASCII, 2 to 6 words, a
 Task: """
 
 
-def ask_codex(prompt):
-    codex = shutil.which("codex.exe") if os.name == "nt" else None
-    codex = codex or shutil.which("codex") or str(Path.home() / ".local/bin" / ("codex.exe" if os.name == "nt" else "codex"))
-    args = [codex, "exec", "--ephemeral", "--ignore-user-config", "--no-subagents",
-            "--skip-git-repo-check", "-s", "read-only", "-c", 'web_search="disabled"',
-            "-c", 'model_reasoning_effort="low"']
-    for feature in ("shell_tool", "apps", "plugins", "hooks", "memories"):
-        args.extend(["--disable", feature])
-    with tempfile.TemporaryDirectory() as cwd:
-        try:
-            result = subprocess.run(args + ["-"], cwd=cwd, input=prompt,
-                                    capture_output=True, encoding="utf-8", timeout=60)
-        except (OSError, subprocess.TimeoutExpired):
-            raise RuntimeError("Codex unavailable or timed out") from None
-    if result.returncode or not result.stdout.strip():
-        raise RuntimeError("Codex failed. Check codex login.")
-    return result.stdout.strip()
-
-
-def branch_name(task):
+def branch_name(task, choice=None):
     text = task.strip()[:800]
     if not text or text.lower().startswith(("# agents.md", "<", "/")):
         return None
     text = re.sub(r"https?://\S+|\S+@\S+|[A-Za-z0-9_-]{28,}", " ", text)
     if re.search(r"(?:密码|密钥|token|password|secret|api[_ -]?key)\s*[:=：]|-----BEGIN |bearer\s+\S+", text, re.I):
         return None
-    name = ask_codex(PROMPT + json.dumps(text, ensure_ascii=False))
+    choice = choice or {}
+    name = ask(PROMPT + json.dumps(text, ensure_ascii=False), choice.get("cli", "codex"), choice.get("model", ""))
     if len(name) > 60 or not BRANCH.fullmatch(name):
-        raise RuntimeError("Codex did not return a valid English branch name")
+        raise RuntimeError("未生成有效的英文分支名")
     return name
 
 
-def rename(folder, old, identity, task):
+def rename(folder, old, identity, task, choice=None):
     def git(*args):
         r = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, encoding="utf-8", errors="replace", timeout=6)
         if r.returncode:
@@ -116,7 +98,7 @@ def rename(folder, old, identity, task):
 
     if not eligible():
         return "skip"
-    name = branch_name(task)
+    name = branch_name(task, choice)
     if not name or not eligible():
         return "skip"
     if git("branch", "-a", "--list", name, "remotes/*/"+name):
@@ -128,6 +110,8 @@ def rename(folder, old, identity, task):
 
 
 def process(job):
+    if (job.get("choice") or {}).get("cli") == "off":
+        return "skip"
     folder = Path(job["path"]).resolve()
     if not (folder / ".git").is_file():
         return "skip"
@@ -137,7 +121,7 @@ def process(job):
         except (OSError, sqlite3.Error, ValueError):
             continue
         if task:
-            return rename(folder, job["branch"], job["identity"], task)
+            return rename(folder, job["branch"], job["identity"], task, job.get("choice"))
     return "wait"
 
 

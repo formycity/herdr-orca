@@ -238,7 +238,7 @@ export const sidebarMethods = {
       })
       .when(!!this.prIntent, el => el.child(this.renderIntent()))
       .when(!!(this.note || this.merge || this.feedback || this.busy), el => el.child(this.renderStatus()))
-      .when(!!this.sourceState && !!this.stagedCount, el => el.child(
+      .when(!!this.sourceState && !!this.stagedCount && this.aiChoice("message").cli !== "off", el => el.child(
         h_flex().justify_end().child(this.sourceButton("message", "✦ AI 生成", !this.conflicts && !this.amendLoading))
       ))
       .when(!!this.stagedCount || !!this.message || this.commitMode === "amend", el => el.child(

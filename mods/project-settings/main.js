@@ -5,7 +5,7 @@ import { writeProject } from "./project-write.js";
 // Opened as a dialog with props { space } (my-menu's "Project settings…").
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { checking, theme, props, closeOverlay, spaces, panes, agents, exec, home, shared, setShared, knownAgents, pickFolder, run, notify, readTextFile } from "herdr";
+import { checking, theme, props, openOverlay, closeOverlay, spaces, panes, agents, exec, home, shared, setShared, knownAgents, pickFolder, run, notify, readTextFile } from "herdr";
 import { teamScript, HOOK_VARS } from "./hooks.js";
 
 const GROUPS = "better-sidebar.groups";
@@ -297,6 +297,9 @@ export default class ProjectSettings extends View {
         .child(this.section(t, "启动选项"))
         .child(this.row(t, "默认智能体", "在新工作区启动", this.pills(t, "ps-agent",
           [["", "上次使用"], ...this.agents.map((a) => [a.name, a.name])], this.agent, (v) => { this.agent = v; })))
+        .when(!this.machine, el => el.child(this.row(t, "Git 与 AI", "分支命名、提交信息与 PR",
+          this.button(t, "ps-git-ai", "配置…", () => openOverlay({ mod: "better-config", kind: "dialog",
+            width: 860, height: 620, props: { gitAIProject: p.main } })))))
         .child(this.prompts(t))
         .child(this.removal(t));
     return v_flex().id("project-settings").size_full().bg(t.popover).text_size(13).text_color(t.foreground)

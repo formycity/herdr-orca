@@ -1,4 +1,4 @@
-import { python, pathKey } from "../portable.js";
+import { python, pathKey, gitAIChoice } from "../portable.js";
 import { appHome, checking, exec, notify, shared, setShared, spaces } from "herdr";
 
 const key = "orca.pendingBranches";
@@ -22,14 +22,15 @@ export function watchBranches(cx) {
           if (idle && now - (lastCheck.get(s.folder) ?? 0) < 60000) continue;
           if (shared(key)?.[pathKey(s.folder)]?.identity !== job.identity) continue;
           lastCheck.set(s.folder, now);
-          const result = await exec(python, [appHome() + "/mods/better-sidebar/task_branch.py", JSON.stringify(job)], {timeout: 95000});
+          const choice = gitAIChoice(shared("orca.git-ai"), job.main, "branch");
+          const result = await exec(python, [appHome() + "/mods/better-sidebar/task_branch.py", JSON.stringify({ ...job, choice })], {timeout: 95000});
           if (result.code === 0 && result.stdout.trim() === "wait") continue;
           const pending = { ...shared(key) };
           if (pending[pathKey(s.folder)]?.identity !== job.identity) continue;
           lastCheck.delete(s.folder);
           delete pending[pathKey(s.folder)];
           setShared(key, pending);
-          if (result.code !== 0) notify({title: "Branch rename failed", body: result.stderr.trim().split("\n").pop()});
+          if (result.code !== 0) notify({title: "自动命名分支失败", body: result.stderr.trim().split("\n").pop()});
         }
       } catch (error) {
         console.log("Branch naming deferred", String(error));

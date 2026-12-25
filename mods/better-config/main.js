@@ -4,9 +4,10 @@
 // reloads a mod when that file is saved. A copy of what the person changed is
 // kept in ~/.config/herdr-mods/better-config/, outside every mod, so values an
 // update wiped can be put back.
+import { GitAI, AI_SECTION } from "./git-ai.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, InputState, Input, EditorState, Editor, Select, Popup, Checkbox } from "gpui-base";
-import { appHome, home, exec, readTextFile, writeTextFile, theme, props, closeOverlay, run, window, layout } from "herdr";
+import { checking, appHome, home, exec, readTextFile, writeTextFile, theme, props, closeOverlay, run, window, layout } from "herdr";
 import {
   fieldsOf,
   getPath,
@@ -48,7 +49,10 @@ export default class BetterConfig extends View {
     this.installedSearch = InputState.new({ placeholder: "Search mods" });
     this.installedSearch.on("change", (_e, cx) => cx.notify());
     this.loaded = false;
-    this.section = null;
+    const target = props()?.gitAIProject;
+    this.ai = new GitAI(target);
+    this.section = AI_SECTION;
+    if (!checking()) this.ai.detect(cx);
     this.inputs = {}; // "mod:key" → { state, focused, shown }
     this.unticked = new Set();
     this.notes = {}; // "mod:key" → a note on a save, such as keys.json not changing; "mod:*" for the whole mod
@@ -129,7 +133,7 @@ export default class BetterConfig extends View {
     this.keys = keys;
     this.layout = shown;
     this.loaded = true;
-    if (this.section !== INSTALLED && !mods.some((m) => m.name === this.section)) this.section = mods[0]?.name ?? INSTALLED;
+    if (this.section !== AI_SECTION && this.section !== INSTALLED && !mods.some((m) => m.name === this.section)) this.section = mods[0]?.name ?? INSTALLED;
     this.makeInputs();
     return before !== shape(mods, installed, keys, shown);
   }
@@ -325,7 +329,7 @@ export default class BetterConfig extends View {
   }
 
   // A dropdown for a choice with too many options for buttons. Arrows, Enter and Esc work in it.
-  dropdown(t, id, label, choices, now, onPick) {
+  dropdown(t, id, label, choices, now, onPick, width) {
     const entries = Object.entries(choices);
     const open = this.openMenu === id;
     const setOpen = (value, cx) => {
@@ -343,7 +347,8 @@ export default class BetterConfig extends View {
     const trigger = h_flex()
       .id(`${id}-trigger`)
       .h(28)
-      .min_w(140)
+      .min_w(width || 140)
+      .when(!!width, el => el.w(width))
       .px(10)
       .gap(6)
       .items_center()
@@ -360,8 +365,9 @@ export default class BetterConfig extends View {
       .child(svg(I("chevron-down")).size(12).text_color(t.dim));
     const menu = v_flex()
       .id(`${id}-menu`)
-      .w(200)
-      .max_h(300)
+      .w(width || 200)
+      .max_h(280)
+      .overflow_y_scrollbar()
       .p(5)
       .gap(1)
       .rounded(7)
@@ -380,9 +386,10 @@ export default class BetterConfig extends View {
         cx.stop_propagation();
       })
       .children(
-        entries.map(([value, label], i) =>
+        (open ? entries : []).map(([value, label], i) =>
           h_flex()
             .id(`${id}-option-${value}`)
+            .flex_none()
             .h(30)
             .px(8)
             .gap(8)
@@ -828,6 +835,7 @@ export default class BetterConfig extends View {
   }
 
   page(t, mod) {
+    if (this.section === AI_SECTION) return this.ai.render(this, t);
     if (this.section === INSTALLED) return this.installedPage(t);
     const fields = mod.manifest ? mod.fields : [];
     const changed = fields.filter((f) => isChanged(f, getPath(mod.manifest.settings, f.key)));
@@ -889,8 +897,9 @@ export default class BetterConfig extends View {
       .gap(2)
       .border_r(1)
       .border_color(t.border)
-      .child(div().px(10).pt(6).pb(12).text_size(16).font_semibold().text_color(t.foreground).child("Mod settings"))
-      .child(this.navItem(t, INSTALLED, "Installed mods", false))
+      .child(div().px(10).pt(6).pb(12).text_size(16).font_semibold().text_color(t.foreground).child("插件设置"))
+      .child(this.navItem(t, AI_SECTION, "Git 与 AI", false))
+      .child(this.navItem(t, INSTALLED, "已安装插件", false))
       .child(div().mx(10).my(6).h(1).bg(t.border))
       .child(
         div()
@@ -908,7 +917,7 @@ export default class BetterConfig extends View {
               ),
           ),
       )
-      .child(this.button(t, "bc-herdr", "Herdr settings", () => {
+      .child(this.button(t, "bc-herdr", "Herdr 设置", () => {
         this.close();
         run("app.settings");
       }));
@@ -929,6 +938,8 @@ export default class BetterConfig extends View {
       .hover((s) => s.bg(t.raised))
       .on_click((_e, cx) => {
         this.section = section;
+        this.openMenu = null;
+        if (section === AI_SECTION && !this.ai.tools) this.ai.detect(cx);
         this.handle.focus();
         cx.notify();
       })
@@ -967,7 +978,7 @@ export default class BetterConfig extends View {
                 div()
                   .px(28)
                   .py(22)
-                  .child(this.loaded ? this.page(t, mod) : div().text_size(13).text_color(t.dim).child("Loading…")),
+                  .child(this.loaded ? this.page(t, mod) : div().text_size(13).text_color(t.dim).child("加载中…")),
               ),
           )
           .child(Scrollbar.vertical("bc-body").mode("always").absolute().inset_0()),

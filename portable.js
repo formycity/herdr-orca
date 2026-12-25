@@ -12,6 +12,12 @@ export function pathKey(value) {
   return /^(?:[a-z]:|\/\/)/i.test(path) ? path.toLowerCase() : path;
 }
 
+// 同一项目的 worktree 共用主仓库路径。每个动作独立继承，保留原来的 Codex 默认值。
+export function gitAIChoice(settings, main, action) {
+  const choice = settings?.[pathKey(main)]?.[action] ?? settings?.global?.[action];
+  return choice ? { cli: choice.cli, model: choice.model || "" } : { cli: "codex", model: "" };
+}
+
 export const absolute = value => /^(?:\/|[a-z]:\/)/i.test(portablePath(value));
 
 // Python 中的文件锁在 Windows 上由 msvcrt 提供，其他平台使用 flock。

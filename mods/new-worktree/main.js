@@ -1,4 +1,4 @@
-import { python, gitBash, portablePath, pathKey } from "./portable.js";
+import { python, gitBash, portablePath, pathKey, gitAIChoice } from "./portable.js";
 // Create worktree: pick a source (a branch, an issue, a PR, or nothing), then edit the
 // branch and space names it prefills. Opens an existing checkout instead of making a second.
 // Props: { space?, folder?, machine?, mode?, pick?: { kind: "issue" | "pr", number, title?, head? }, task? }.
@@ -344,12 +344,12 @@ export default class NewWorktree extends View {
       // Not tracking the start point, so the first push makes its own remote branch.
       const since = Math.floor(Date.now() / 1000);
       await g(["worktree", "add", "--no-track", "-b", branch, path, plan.from]);
-      if (auto) {
+      if (auto && gitAIChoice(shared("orca.git-ai"), r.main, "branch").cli !== "off") {
         const stat = await exec(python, ["-c", "import os,sys; print(os.stat(sys.argv[1]).st_ino)", path + "/.git"]).catch(() => null);
         if (stat?.code === 0) {
           const key = "orca.pendingBranches";
-          setShared(key, { ...shared(key), [pathKey(path)]: { path, branch, since, identity: stat.stdout.trim() } });
-        } else notify({title: "Automatic branch naming unavailable", body: path});
+          setShared(key, { ...shared(key), [pathKey(path)]: { path, branch, since, main: r.main, identity: stat.stdout.trim() } });
+        } else notify({title: "无法自动命名分支", body: path});
       }
     }
     // The sidebar reads these to show the issue and PR on the worktree.
