@@ -1,3 +1,4 @@
+import { projectOf } from "./agent-launch.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, exec, shared, setShared, spaces } from "herdr";
@@ -18,18 +19,9 @@ async function probe(action, cli, main) {
   return data;
 }
 
-function currentProject() {
-  const active = spaces().find(s => s.active);
-  const parent = shared("better-sidebar.space-parents")?.[active?.id];
-  if (!parent?.key || active?.machine) return "";
-  try {
-    return JSON.parse(parent.key)[1].replace(/\\/g, "/").replace(/\/\.git\/?$/, "");
-  } catch { return ""; }
-}
-
 export class GitAI {
   constructor(target) {
-    this.main = target || currentProject();
+    this.main = target || projectOf(spaces().find(s => s.active));
     this.scope = target ? pathKey(target) : "global";
     this.catalogs = new Map();
   }

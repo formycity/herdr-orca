@@ -11,7 +11,7 @@ from datetime import datetime
 
 ROOT = Path(__file__).resolve().parent
 SCOPE = "layout:orca"
-BUNDLES = ("better-config", "issues", "my-worktree", "better-changes", "better-sidebar", "new-project", "new-worktree", "project-settings")
+BUNDLES = ("my-new-menu", "better-config", "issues", "my-worktree", "better-changes", "better-sidebar", "new-project", "new-worktree", "project-settings")
 
 
 def profile():
@@ -47,6 +47,8 @@ def payload(home, mac):
     yield "mods/better-changes/cnb-runtime.json", json.dumps(cnb_command()).encode()
     for mod in ("better-changes", "issues"):
         yield f"mods/{mod}/conflict-ui.js", (ROOT / "conflict-ui.js").read_bytes()
+    for mod in ("my-new-menu", "new-worktree", "better-config"):
+        yield f"mods/{mod}/agent-launch.js", (ROOT / "agent-launch.js").read_bytes()
     bridge = runtime()
     for mod in BUNDLES:
         yield f"mods/{mod}/portable.js", bridge

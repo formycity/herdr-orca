@@ -1,3 +1,4 @@
+import { launchArgv } from "./agent-launch.js";
 import { python, gitBash, portablePath, pathKey, gitAIChoice } from "./portable.js";
 // Create worktree: pick a source (a branch, an issue, a PR, or nothing), then edit the
 // branch and space names it prefills. Opens an existing checkout instead of making a second.
@@ -374,6 +375,7 @@ export default class NewWorktree extends View {
       return;
     }
     const agent = this.agents.find((a) => a.name === this.agent);
+    const argv = agent && (this.on ? agent.run : launchArgv(agent, this.project.main));
     const task = this.task(agent);
     if (task) await this.prefill(task, cx);
     // The setup script (Worktree Hooks in project settings) runs in your login shell ($SHELL -lic),
@@ -381,7 +383,7 @@ export default class NewWorktree extends View {
     // Waiting: setup, then the agent, in one terminal. Not waiting: the agent starts; setup gets its own tab.
     const script = this.setupScript && this.runSetup ? this.setupScript : null;
     const where = { folder: path, ...(this.on ? { machine: this.on } : {}), ...(name ? { name } : {}) };
-    if (!script) return run("space.new", { ...where, ...(agent ? { argv: agent.run } : {}) });
+    if (!script) return run("space.new", { ...where, ...(agent ? { argv } : {}) });
     const q = (a) => `'${String(a).replace(/'/g, `'\\''`)}'`;
     const win = !this.on && window()?.platform === "windows";
     const inShell = (body) => win
@@ -391,10 +393,10 @@ export default class NewWorktree extends View {
     const report = 'rc=$?\nif [ "$rc" -eq 0 ]; then echo "Setup finished."; else echo "Setup failed (exit $rc)."; fi';
     const shell = win ? "exec bash -i" : 'exec "${SHELL:-/bin/zsh}" -l';
     if (this.own().setupWait || !agent) {
-      run("space.new", { ...where, argv: inShell(`${script}\n${report}\n${agent ? `exec ${agent.run.map((arg,i) => q(win && i === 0 ? portablePath(arg) : arg)).join(" ")}` : shell}`) });
+      run("space.new", { ...where, argv: inShell(`${script}\n${report}\n${agent ? `exec ${argv.map((arg,i) => q(win && i === 0 ? portablePath(arg) : arg)).join(" ")}` : shell}`) });
       return;
     }
-    run("space.new", { ...where, argv: agent.run });
+    run("space.new", { ...where, argv });
     // The new space shows up a moment later: add a Setup tab, then go back to the agent's tab.
     for (let i = 0; i < 30; i++) {
       const sp = spaces().find((x) => (x.machine ?? null) === (this.on ?? null) && pathKey(x.folder) === pathKey(path) && x.tabs?.length);

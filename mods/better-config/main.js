@@ -4,6 +4,7 @@
 // reloads a mod when that file is saved. A copy of what the person changed is
 // kept in ~/.config/herdr-mods/better-config/, outside every mod, so values an
 // update wiped can be put back.
+import { LaunchSettings, LAUNCH_SECTION } from "./launch.js";
 import { GitAI, AI_SECTION } from "./git-ai.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, InputState, Input, EditorState, Editor, Select, Popup, Checkbox } from "gpui-base";
@@ -51,8 +52,9 @@ export default class BetterConfig extends View {
     this.loaded = false;
     const target = props()?.gitAIProject;
     this.ai = new GitAI(target);
-    this.section = AI_SECTION;
-    if (!checking()) this.ai.detect(cx);
+    this.launch = new LaunchSettings(this.ai.main, !!target);
+    this.section = props()?.launchArgs ? LAUNCH_SECTION : AI_SECTION;
+    if (!checking()) (this.section === LAUNCH_SECTION ? this.launch : this.ai).detect(cx);
     this.inputs = {}; // "mod:key" → { state, focused, shown }
     this.unticked = new Set();
     this.notes = {}; // "mod:key" → a note on a save, such as keys.json not changing; "mod:*" for the whole mod
@@ -133,7 +135,7 @@ export default class BetterConfig extends View {
     this.keys = keys;
     this.layout = shown;
     this.loaded = true;
-    if (this.section !== AI_SECTION && this.section !== INSTALLED && !mods.some((m) => m.name === this.section)) this.section = mods[0]?.name ?? INSTALLED;
+    if (this.section !== LAUNCH_SECTION && this.section !== AI_SECTION && this.section !== INSTALLED && !mods.some((m) => m.name === this.section)) this.section = mods[0]?.name ?? INSTALLED;
     this.makeInputs();
     return before !== shape(mods, installed, keys, shown);
   }
@@ -835,6 +837,7 @@ export default class BetterConfig extends View {
   }
 
   page(t, mod) {
+    if (this.section === LAUNCH_SECTION) return this.launch.render(this, t);
     if (this.section === AI_SECTION) return this.ai.render(this, t);
     if (this.section === INSTALLED) return this.installedPage(t);
     const fields = mod.manifest ? mod.fields : [];
@@ -899,6 +902,7 @@ export default class BetterConfig extends View {
       .border_color(t.border)
       .child(div().px(10).pt(6).pb(12).text_size(16).font_semibold().text_color(t.foreground).child("插件设置"))
       .child(this.navItem(t, AI_SECTION, "Git 与 AI", false))
+      .child(this.navItem(t, LAUNCH_SECTION, "CLI 启动参数", false))
       .child(this.navItem(t, INSTALLED, "已安装插件", false))
       .child(div().mx(10).my(6).h(1).bg(t.border))
       .child(
@@ -939,6 +943,7 @@ export default class BetterConfig extends View {
       .on_click((_e, cx) => {
         this.section = section;
         this.openMenu = null;
+        if (section === LAUNCH_SECTION && !this.launch.agents) this.launch.detect(cx);
         if (section === AI_SECTION && !this.ai.tools) this.ai.detect(cx);
         this.handle.focus();
         cx.notify();

@@ -22,7 +22,8 @@ const host = {
     return { code: 0, stdout: JSON.stringify({ models: [request.cli + "/one"] }) };
   },
 };
-const source = readFileSync(mods + "/better-config/git-ai.js", "utf8");
+const launch = readFileSync((process.argv[2] ? mods + "/better-config" : mods + "/..") + "/agent-launch.js", "utf8");
+const source = launch + "\n" + readFileSync(mods + "/better-config/git-ai.js", "utf8");
 const GitAI = Function(...Object.keys(host), source.replace(/^import .*;/gm, "").replaceAll("export ", "")
   + "\nreturn GitAI")(...Object.values(host));
 storage.set("better-sidebar.space-parents", { a: { key: JSON.stringify([null, "C:/Code/Repo/.git"]) } });
