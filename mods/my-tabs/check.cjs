@@ -82,8 +82,9 @@ assert.equal(find(tabs.render(), "sidebar-toggle"), null);
 assert.deepEqual(calls, []);
 
 const bar = tabs.render();
+assert.deepEqual(childIds(find(bar, "tab-scroll")), ["tab-new"]);
 assert.equal(find(bar, "nav-issues"), null);
-for (const [name, label] of [["automations", "Automations"], ["better-config", "Mod settings"]]) {
+for (const [name, label] of [["automations", "自动化"], ["better-config", "插件设置"]]) {
   const entry = find(bar, "nav-" + name);
   assert.equal(entry.style.tooltip, label);
   entry.handlers.on_click();
@@ -92,6 +93,7 @@ for (const [name, label] of [["automations", "Automations"], ["better-config", "
 
 // Attention and work can coexist. Reading a result clears only that agent.
 spaceList = [{ id: "s1", active: true, tabs: [{ id: "ta", name: "A" }, { id: "tb", name: "B" }] }];
+assert.deepEqual(childIds(find(tabs.render(), "tab-scroll")), ["tab-ta", "tab-tb", "tab-new"]);
 agentList = [
   { address: "a", tab: "ta", status: "done" },
   { address: "b", tab: "tb", status: "done" },
@@ -116,7 +118,7 @@ agentList = []; termList = []; spaceList = [];
 calls.length = 0;
 sidebar = { id: "sidebar", hidden: true, size: { px: 268 } };
 let button = find(tabs.render(), "sidebar-toggle");
-assert.equal(button.style.tooltip, "Show sidebar");
+assert.equal(button.style.tooltip, "显示侧栏");
 assert.deepEqual(calls, [], "hidden is left alone");
 button.handlers.on_click();
 assert.deepEqual(calls, [["layout.toggle", { id: "sidebar" }]]);
@@ -308,7 +310,7 @@ assert.deepEqual(calls.pop(), ["layout.resize", { id: "sidebar", px: 268 }]);
   ids = childIds(tree);
   assert.ok(ids.indexOf("sidebar-toggle") < ids.indexOf("workspace-host"));
   assert.ok(ids.indexOf("workspace-host") < ids.indexOf("tab-scroll"));
-  assert.equal(find(tree, "sidebar-toggle").style.tooltip, "Show sidebar");
+  assert.equal(find(tree, "sidebar-toggle").style.tooltip, "显示侧栏");
 
   // Local space prefers the cache on the first paint, before hostname returns.
   checkingFlag = false;

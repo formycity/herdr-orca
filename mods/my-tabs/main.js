@@ -345,8 +345,10 @@ export default class Tabs extends View {
         run("layout.resize", { id: "sidebar", px: saved >= 200 ? saved : 268 });
       }).tooltip(rail ? "展开侧栏" : "显示侧栏")))
       .when(Boolean(mark), el => el.child(mark))
-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })))
+      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar()
+        .children(shown.map(item))
+        .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 }))
+          .role("button").accessibility_label("新建标签页").tooltip("新建标签页").cursor_pointer()))
       .child(popupButton("automations", "自动化", "automations"))
       .child(popupButton("better-config", "插件设置", "settings"))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "文件", "mods/files/file.svg")))
