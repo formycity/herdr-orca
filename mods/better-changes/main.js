@@ -13,6 +13,7 @@ import { props, shared, setShared, nextCommand, layout, run, notify, closeOverla
 import { loadSettings, duration } from "./settings.js";
 import { followFileIcons } from "./file-icons.js";
 import { panelCommands } from "./panel.js";
+import { sourceMethods } from "./views/source.js";
 import { gitMethods } from "./git/repository.js";
 import { sidebarMethods } from "./views/sidebar.js";
 import { diffMethods } from "./views/diff.js";
@@ -117,7 +118,6 @@ class BetterChanges extends View {
     this.amendLoading = false;
     this.amendHead = null;
     this.typing = false;
-    // Enter makes a new line here; only the button commits.
     this.input = TextareaState.new({ placeholder: "Commit message", rows: 4 });
     this.input.on("change", (_e, cx) => {
       this.message = this.input.value();
@@ -203,6 +203,6 @@ class BetterChanges extends View {
   }
 }
 
-Object.assign(BetterChanges.prototype, gitMethods, sidebarMethods, diffMethods, paneHeaderMethods);
+Object.assign(BetterChanges.prototype, sourceMethods, gitMethods, sidebarMethods, diffMethods, paneHeaderMethods);
 
 export default BetterChanges;

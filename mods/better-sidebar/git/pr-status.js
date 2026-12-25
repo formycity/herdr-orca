@@ -1,6 +1,6 @@
 // Read-only PR discovery for each [machine, checkout]. This observer is separate
 // from space rendering so frequent redraws never launch Git or GitHub commands.
-import { exec, appHome } from "herdr";
+import { exec, appHome, setShared } from "herdr";
 import * as fs from "fs/promises";
 
 // The last status, ETags and check times survive restarts, so a reopened app shows the
@@ -76,11 +76,24 @@ export class PRStatusObserver {
       // A restored probe only carries its ETag: the next check asks GitHub with it.
       for (const [k, v] of d.probes ?? []) if (!this.probes.has(k)) this.probes.set(k, { at: 0, etag: v.etag, changed: false });
     } catch {}
+    this.publishOpenPRs();
     this.loaded = true;
     cx.notify();
   }
 
+  publishOpenPRs() {
+    const open = {};
+    for (const { prs } of this.entries.values()) {
+      for (const pr of prs ?? []) {
+        if (pr.state === "OPEN" && pr.headRepository?.nameWithOwner?.toLowerCase() === pr.repository.toLowerCase())
+          open[pr.repository.toLowerCase() + ":" + pr.headRefName] = pr.number;
+      }
+    }
+    setShared("better-sidebar.open-prs", open);
+  }
+
   async save() {
+    this.publishOpenPRs();
     const d = { entries: [...this.entries], checked: [...this.checked], probes: [...this.probes].map(([k, v]) => [k, { etag: v.etag }]) };
     try { await fs.mkdir(`${appHome()}/data/better-sidebar`, { recursive: true }); await fs.writeFile(saved(), JSON.stringify(d)); } catch {}
   }

@@ -91,6 +91,7 @@ export const gitMethods = {
 
   // Forget everything about the last repository, including diffs still loading.
   startNewContext(context) {
+    this.clearSource();
     this.context = context;
     this.root = null;
     this.files = [];
@@ -160,6 +161,8 @@ export const gitMethods = {
     this.committed = committed;
     this.branch = branch;
     this.repo = repo;
+    await this.readSource(context);
+    if (!this.isCurrent(context)) return;
     if (this.tab === "commit") this.loadCommits(cx);
   },
 

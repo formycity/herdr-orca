@@ -30,6 +30,16 @@
 - macOS / Linux 使用 `python3 install.py --rollback "备份目录"`
 - Windows 使用 `py -3 .\\install.py --rollback "备份目录"`
 
+## Changes 面板
+
+在 orca 布局打开 Changes，选择 Changes 标签。适用于本机 Git 工作区。
+
+- 有改动时点击 Stage Files 或逐个暂存，填写提交信息后点击 Commit。输入框内可按 macOS 的 Cmd+Enter 或 Windows 的 Ctrl+Enter。已有的 Amend 和 Commits 入口保留。
+- ↑ 和 ↓ 依据本地保存的远端引用计算。Fetch 刷新引用，Pull 只做快进，Push 推送到所示远端的同名分支并设置跟踪。优先选用跟踪的远端，其次是 origin 或唯一远端。新任务不会直接推到继承的不同名分支。
+- Sync 先获取更新。分叉时点击 Merge & Push 才合并并推送。冲突时停止，保留现场供处理。没有强推。
+- GitHub.com 仓库需要安装 GitHub CLI 并执行 `gh auth login`。在非默认分支点击 Create PR，已有 PR 会打开详情。可以编辑 Base branch、标题和描述，勾选 Draft。若分支尚未同步，先点击 Push、Pull 或 Sync，再单独点击创建。支持同仓库 PR。
+- 点击 Generate with AI 会使用本机 Codex CLI 账号，将暂存区或相对远端基线的已提交 diff 交给 Codex，最多取 16000 个字符。常见敏感文件和字段会做基础过滤，无法保证消除所有敏感信息。生成结果可以修改，需手动提交或发布。
+
 ## 分支命名与数据范围
 
 - 仅处理这套布局创建的本地随机分支。手动命名、切换分支、有上游或本地已记录同名远端分支的情况会跳过。不会推送分支。
@@ -42,6 +52,7 @@
 基于 [ybbapp/herdr-orca](https://github.com/ybbapp/herdr-orca/tree/976f6a7442385b34708afb03c5046cd9e410e57e) 的本地定制，已包含 Better Changes 和 Better Config。上游说明见 [RECIPE.md](RECIPE.md)，安装步骤以本文为准。许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
 - 执行 `python3 tests/test_portable.py` 验证安装、回滚、路径、分支保护与英文格式。Windows 将 python3 换成 py -3。
+- 执行 `python3 -B tests/test_source_control.py` 验证本地远端同步、冲突、分支保护和模拟 PR 发布。
 - 执行 `node tests/paths.mjs` 验证 Windows 路径和随机命名。Node.js 仅用于开发测试。
 - 修改源码后执行安装命令。打包已提交的版本可用 `git archive --format=zip --prefix=herdr-orca/ -o Herdr-Orca-Portable.zip HEAD`。
 

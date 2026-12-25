@@ -181,6 +181,7 @@ export const sidebarMethods = {
   },
 
   renderChanges() {
+    if (this.prForm && !this.error) return this.renderPR();
     const list = v_flex().id("changes-list").flex_1().min_h(0).overflow_y_scrollbar().p(6);
     if (this.error) return list.child(Message(this.error, true));
     const conflicts = this.files.filter((f) => f.conflict);
@@ -205,7 +206,9 @@ export const sidebarMethods = {
     const limit = this.settings.limits.files;
     if (this.total > limit)
       list.child(Message(`Showing the first ${limit.toLocaleString()} changed files.`));
-    return v_flex().id("changes").flex_1().min_h(0).child(list).child(this.renderCommitBox());
+    return v_flex().id("changes").flex_1().min_h(0)
+      .when(!!this.sourceState, el => el.child(this.renderBranch()))
+      .child(list).child(this.renderCommitBox());
   },
 
   renderCommitBox() {
@@ -218,15 +221,16 @@ export const sidebarMethods = {
       .gap(8)
       .border_t(1)
       .border_color(t.border)
-      .when(Boolean(this.note), (el) =>
-        el.child(
-          div()
-            .text_size(TEXT.small)
-            .text_color(t.ansi1)
-            .whitespace_normal()
-            .child(this.note ?? ""),
-        ),
-      )
+      .on_key_down((e, cx) => {
+        if (this.typing && ["cmd-enter", "ctrl-enter"].includes(e.keystroke)) {
+          cx.stop_propagation();
+          this.commit(cx);
+        }
+      })
+      .when(!!(this.note || this.merge || this.feedback || this.busy), el => el.child(this.renderStatus()))
+      .when(!!this.sourceState && !!this.stagedCount, el => el.child(
+        h_flex().justify_end().child(this.sourceButton("message", "✦ Generate with AI", !this.conflicts && !this.amendLoading))
+      ))
       .child(
         TextBox({
           id: "commit-message",
@@ -264,14 +268,15 @@ export const sidebarMethods = {
 
   renderCommitButton() {
     const amend = this.commitMode === "amend";
-    return SplitButton({
+    const menu = this.renderCommitMenu();
+    return this.sourcePrimary(menu) || SplitButton({
       id: "commit",
       icon: amend ? "amend" : "commit",
       label: this.commitButtonLabel(),
       enabled: this.canCommit(),
       primary: !amend,
       onClick: (cx) => this.commit(cx),
-      menu: this.renderCommitMenu(),
+      menu,
     });
   },
 

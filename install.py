@@ -11,7 +11,7 @@ from datetime import datetime
 
 ROOT = Path(__file__).resolve().parent
 SCOPE = "layout:orca"
-BUNDLES = ("better-sidebar", "new-project", "new-worktree", "project-settings")
+BUNDLES = ("better-changes", "better-sidebar", "new-project", "new-worktree", "project-settings")
 
 
 def profile():

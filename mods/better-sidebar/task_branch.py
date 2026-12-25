@@ -64,13 +64,7 @@ Output ONLY prefix/short-english-description in lowercase ASCII, 2 to 6 words, a
 Task: """
 
 
-def branch_name(task):
-    text = task.strip()[:800]
-    if not text or text.lower().startswith(("# agents.md", "<", "/")):
-        return None
-    text = re.sub(r"https?://\S+|\S+@\S+|[A-Za-z0-9_-]{28,}", " ", text)
-    if re.search(r"(?:密码|密钥|token|password|secret|api[_ -]?key)\s*[:=：]|-----BEGIN |bearer\s+\S+", text, re.I):
-        return None
+def ask_codex(prompt):
     codex = shutil.which("codex.exe") if os.name == "nt" else None
     codex = codex or shutil.which("codex") or str(Path.home() / ".local/bin" / ("codex.exe" if os.name == "nt" else "codex"))
     args = [codex, "exec", "--ephemeral", "--ignore-user-config", "--no-subagents",
@@ -80,12 +74,24 @@ def branch_name(task):
         args.extend(["--disable", feature])
     with tempfile.TemporaryDirectory() as cwd:
         try:
-            result = subprocess.run(args + ["-"], cwd=cwd, input=PROMPT + json.dumps(text, ensure_ascii=False),
+            result = subprocess.run(args + ["-"], cwd=cwd, input=prompt,
                                     capture_output=True, encoding="utf-8", timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             raise RuntimeError("Codex unavailable or timed out") from None
-    name = result.stdout.strip()
-    if result.returncode or len(name) > 60 or not BRANCH.fullmatch(name):
+    if result.returncode or not result.stdout.strip():
+        raise RuntimeError("Codex failed. Check codex login.")
+    return result.stdout.strip()
+
+
+def branch_name(task):
+    text = task.strip()[:800]
+    if not text or text.lower().startswith(("# agents.md", "<", "/")):
+        return None
+    text = re.sub(r"https?://\S+|\S+@\S+|[A-Za-z0-9_-]{28,}", " ", text)
+    if re.search(r"(?:密码|密钥|token|password|secret|api[_ -]?key)\s*[:=：]|-----BEGIN |bearer\s+\S+", text, re.I):
+        return None
+    name = ask_codex(PROMPT + json.dumps(text, ensure_ascii=False))
+    if len(name) > 60 or not BRANCH.fullmatch(name):
         raise RuntimeError("Codex did not return a valid English branch name")
     return name
 

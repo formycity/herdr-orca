@@ -349,7 +349,8 @@ export function SplitButton({ id, icon, label, enabled, primary = true, onClick,
         .gap(7)
         .items_center()
         .justify_center()
-        .rounded_l(RADIUS.button)
+        .when(!!menu, el => el.rounded_l(RADIUS.button))
+        .when(!menu, el => el.rounded(RADIUS.button))
         .bg(solid ? t.solid : t.raised)
         .text_color(solid ? t.solid_foreground : enabled ? t.foreground : t.dim)
         .accessibility_label(label)
@@ -362,7 +363,7 @@ export function SplitButton({ id, icon, label, enabled, primary = true, onClick,
         .child(Icon(icon, 14))
         .child(label),
     )
-    .child(menu);
+    .when(!!menu, el => el.child(menu));
 }
 
 export function SplitTrigger({ id, label }) {
