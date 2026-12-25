@@ -182,8 +182,9 @@ export const sidebarMethods = {
   },
 
   renderChanges() {
-    if (this.sourceState && (this.platformForm || (this.showReview && this.pr))) return this.renderPlatform();
-    if (this.prForm && !this.error) return this.renderPR();
+    const recovering = !!this.sourceState && !!(this.conflicts || this.sourceState.pause);
+    if (!recovering && this.sourceState && (this.platformForm || (this.showReview && this.pr))) return this.renderPlatform();
+    if (!recovering && this.prForm && !this.error) return this.renderPR();
     const list = v_flex().id("changes-list").flex_1().min_h(0).overflow_y_scrollbar().p(6);
     if (this.error) return list.child(Message(this.error, true));
     const query = this.filterOpen ? this.fileFilter.value().trim().toLowerCase() : "";
@@ -214,8 +215,9 @@ export const sidebarMethods = {
     if (this.total > limit)
       list.child(Message(`Showing the first ${limit.toLocaleString()} changed files.`));
     return v_flex().id("changes").flex_1().min_h(0)
-      .when(!!this.sourceState, el => el.child(this.renderBranch()))
-      .child(this.renderCommitBox())
+      .when(recovering, el => el.child(this.renderRecovery()))
+      .when(!recovering && !!this.sourceState, el => el.child(this.renderBranch()))
+      .when(!recovering, el => el.child(this.renderCommitBox()))
       .child(this.renderFileTools(count))
       .child(list);
   },

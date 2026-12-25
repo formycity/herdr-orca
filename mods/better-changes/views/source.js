@@ -1,3 +1,4 @@
+import { ReviewConflict, launchRecovery, hasConflict } from "../conflict-ui.js";
 import { syncAction, primaryAction, actionLabel } from "../git/actions.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, TextareaState } from "gpui-base";
@@ -121,9 +122,13 @@ export const sourceMethods = {
           .child(stretch()).child(button("open-review", "在浏览器打开", cx =>
             cx.open_url(webPath(s) + (lab ? "/merge_requests/" : "/pulls/") + pr.number)))
           .child(this.sourceButton("lookup", "刷新")));
+      const recovery = this.recovery;
+      if (!merged && recovery && pr.state === "OPEN")
+        panel.child(recovery.render(() => this.recovery === recovery && this.pr === pr && this.showReview &&
+          !this.busy && this.isCurrent(this.context), null, () => { this.showReview = false; }));
       if (merged && this.workspaceTarget())
         panel.child(button("review-delete", "删除工作区…", () => this.deleteWorkspace()));
-      else if (!merged && pr.state === "OPEN" && !pr.isDraft && !pr.isCrossRepository) {
+      else if (!merged && pr.state === "OPEN" && !pr.isDraft && !pr.isCrossRepository && !hasConflict(pr) && !recovery?.summary && !recovery?.busy) {
         if (s.head !== pr.headRefOid) panel.child("提交已变化，请同步并刷新");
         else if (this.confirmReview) panel.child(row().child(action("accept", "确认合并到 " + pr.baseRefName))
           .child(button("cancel-review", "取消", () => { this.confirmReview = false; })));
@@ -136,7 +141,7 @@ export const sourceMethods = {
   },
 
   clearSource() {
-    this.showReview = this.confirmReview = null;
+    this.recovery = this.abortToken = this.showReview = this.confirmReview = null;
     this.scopeOpen = this.filterOpen = false;
     this.fileFilter?.set_value("");
     this.scope = "all";
@@ -161,7 +166,11 @@ export const sourceMethods = {
         this.merge = null;
         this.feedback = null;
       }
-      this.sourceState = s.branch ? s : null;
+      if (last?.pause?.token !== s.pause?.token) {
+        this.abortToken = null;
+        if (s.pause && this.merge) this.note = null;
+      }
+      this.sourceState = s.branch || s.pause ? s : null;
       if (s.tracked && s.upstream === "refs/remotes/" + s.remote + "/" + s.branch) {
         setShared("better-changes.checkout", { root: this.root, head: s.head, branch: s.branch,
           ahead: s.ahead, behind: s.behind, at: Date.now() });
@@ -229,7 +238,11 @@ export const sourceMethods = {
           this.prForm = null;
           this.confirmReview = false;
           if (s.provider === "GitHub") this.openPR();
-          else this.showReview = true;
+          else {
+            this.showReview = true;
+            this.recovery = result.pr.state === "OPEN" && !result.pr.isCrossRepository
+              ? new ReviewConflict(root, s.provider, s.repo, result.pr, cx) : null;
+          }
         } else if (action === "lookup") {
           this.pr = this.showReview = null;
           if (this.total) {
@@ -339,6 +352,54 @@ export const sourceMethods = {
       return pr?.state === "OPEN" ? pr.number : this.mergedNumber();
     }
     return this.mergedNumber() || this.pr?.number || shared("better-sidebar.open-prs")?.[s.repo.toLowerCase() + ":" + s.target];
+  },
+
+  recover(action, cx) {
+    const { sourceState: s, context, root } = this;
+    if (!s || this.busy || this.loading || this.recoveryRunning || !this.isCurrent(context)) return;
+    this.busy = true;
+    this.note = this.feedback = this.merge = this.abortToken = null;
+    cx.notify();
+    cx.spawn(async next => {
+      const current = () => this.isCurrent(context) && this.sourceState === s;
+      try {
+        if (action === "conflictAI") await launchRecovery(root, s, current);
+        else {
+          const result = await request(root, { ...s, action });
+          if (current()) this.feedback = result.status;
+        }
+      } catch (e) { if (current()) this.note = e.message; }
+      finally { this.busy = false; this.refresh(next); next.notify(); }
+    });
+  },
+
+  renderRecovery() {
+    const s = this.sourceState, pause = s.pause, t = theme();
+    const names = { merge: "合并中", rebase: "变基中", "cherry-pick": "拣选中", revert: "还原中" };
+    const button = (id, label, onClick, active = false) =>
+      TextButton({ id, label, active, onClick: cx => { if (!this.busy && !this.loading) onClick(cx); } })
+        .opacity(this.busy ? 0.5 : 1);
+    const box = v_flex().px(12).py(9).gap(7).bg(t.raised).text_size(13).text_color(t.foreground)
+      .child(row().child(div().font_semibold().text_color(t.ansi3).child(names[pause?.kind] || "存在冲突"))
+        .child(stretch().child(s.branch || s.head.slice(0, 7)))
+        .when(!!this.conflicts, el => el.child(this.conflictPaths.length + " 个冲突")));
+    const controls = row();
+    if (this.recoveryRunning) {
+      controls.child(div().text_color(t.dim).child("Agent 正在处理冲突…"));
+    } else if (pause && this.abortToken === pause.token) {
+      controls.child(button("confirm-abort", "确认中止", cx => this.recover("abortGit", cx), true))
+        .child(button("cancel-abort", "取消", cx => { this.abortToken = null; cx.notify(); }));
+    } else {
+      if (!this.conflicts && pause)
+        controls.child(button("continue-git", "继续", cx => this.recover("continueGit", cx), true));
+      else if (this.aiChoice("resolveConflicts").cli !== "off")
+        controls.child(button("resolve-ai", "✦ AI 解决冲突", cx => this.recover("conflictAI", cx), true));
+      controls.child(stretch());
+      if (pause) controls.child(button("abort-git", "中止…", cx => { this.abortToken = pause.token; cx.notify(); }));
+    }
+    box.child(controls);
+    if (this.busy || this.note) box.child(Message(this.busy ? "正在处理…" : this.note, !!this.note));
+    return box;
   },
 
   renderBranch() {

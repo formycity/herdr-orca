@@ -1,3 +1,4 @@
+import { ReviewConflict, hasConflict } from "./conflict-ui.js";
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input } from "gpui-base";
 import { exec, theme, openOverlay, closeOverlay, setShared, window, settings } from "herdr";
@@ -153,6 +154,7 @@ export class Viewer {
   // force (Refresh, after a change made here) skips the cache.
   load(cx, force = false) {
     const repo = this.repo, number = this.number, id = this.id(), current = () => this.id() === id;
+    this.recovery = null;
     this.issue = this.cache[id] ?? null; this.error = null; this.loading = true;
     const gh = async (args) => {
       const r = await exec("gh", args, { on: this.on });
@@ -166,7 +168,7 @@ export class Viewer {
           this.kinds[id] ??= kept.kind; this.cache[id] = kept.issue;
           if (kept.timeline) this.timelines[id] = kept.timeline;
           this.issue = kept.issue; cx.notify();
-          if (!force && !this.workspace && (!kept.kind || kept.issue.headRefOid) && age(kept) < VIEW_FRESH) return;
+          if (!force && !this.workspace && (!kept.kind || kept.issue.state !== "OPEN") && age(kept) < VIEW_FRESH) return;
         }
         // A link may point at either: the issues API marks pull requests.
         if (this.kinds[id] === undefined) this.kinds[id] = await gh(["api", `repos/${repo}/issues/${number}`, "--jq", ".pull_request != null"]).catch(() => false);
@@ -179,6 +181,8 @@ export class Viewer {
         if (pages) this.timelines[id] = timeline(pages.flat());
         if (current()) {
           this.issue = issue;
+          if (pr && issue.state === "OPEN" && hasConflict(issue) && this.folder && !this.machine && !this.on && !issue.isCrossRepository)
+            this.recovery = new ReviewConflict(this.folder, "GitHub", repo, issue, cx);
           if (pr && issue.state === "MERGED" && !issue.isCrossRepository)
             setShared("issues.merged", { key: repo.toLowerCase() + ":" + issue.headRefName + ":" + issue.headRefOid, number });
         }
@@ -214,7 +218,7 @@ export class Viewer {
   }
 
   merge(cx) {
-    if (this.busy || this.loading || !this.issue?.headRefOid || this.issue.state !== "OPEN" || this.issue.isDraft) return;
+    if (this.busy || this.loading || !this.issue?.headRefOid || this.issue.state !== "OPEN" || this.issue.isDraft || hasConflict(this.issue)) return;
     const head = this.issue.headRefOid;
     if (this.confirmMerge !== head) { this.confirmMerge = head; this.mergeMenu = false; return cx.notify(); }
     this.confirmMerge = false;
@@ -523,7 +527,13 @@ export class Viewer {
     }
     if (i.state === "CLOSED") return box.child(this.wide("pr-card-reopen", "重新打开 PR", t, (_e, cx) => this.setState(false, null, cx), { enabled: !busy, glyph: "pull" }));
     if (i.isDraft) box.child(this.wide("pr-ready", "准备好评审", t, (_e, cx) => this.change("正在标记为可评审", ["ready"], cx), { enabled: !busy }));
-    const can = !busy && !this.loading && !!i.headRefOid && !i.isDraft && i.mergeStateStatus !== "DIRTY";
+    if (hasConflict(i)) {
+      const recovery = this.recovery;
+      if (recovery) box.child(recovery.render(() => this.recovery === recovery && !this.busy && !this.loading, this.overlay));
+      else box.child(div().text_color(t.ansi3).child("与目标分支存在冲突"));
+      return box;
+    }
+    const can = !busy && !this.loading && !!i.headRefOid && !i.isDraft;
     box.child(this.confirmMerge && this.confirmMerge === i.headRefOid
       ? h_flex().gap(6).child(this.button("pr-merge-confirm", `确认${label}`, t, (_e, cx) => this.merge(cx), { primary: true, enabled: can }).flex_1())
         .child(this.button("pr-merge-cancel", "", t, (_e, cx) => { this.confirmMerge = false; cx.notify(); }, { glyph: "close" }))

@@ -13,6 +13,7 @@ import { spaces, window, props, shared, setShared, nextCommand, layout, run, not
 import { loadSettings, duration } from "./settings.js";
 import { followFileIcons } from "./file-icons.js";
 import { panelCommands } from "./panel.js";
+import { recoveryTab } from "./conflict-ui.js";
 import { sourceMethods } from "./views/source.js";
 import { RefreshPacing } from "./git/pacing.js";
 import { gitMethods } from "./git/repository.js";
@@ -187,6 +188,15 @@ class BetterChanges extends View {
     if (this.loading || this.busy) return;
     if (this.mode === "sidebar" && !this.on && this.root) {
       const active = spaces().find(s => s.active);
+      // Reuse the context tick. The last write can be to the Git index alone.
+      const running = recoveryTab(active)?.id;
+      if (running !== this.recoveryRunning) {
+        const finished = this.recoveryRunning && !running;
+        this.recoveryRunning = running;
+        this.abortToken = null;
+        cx.notify();
+        if (finished) return this.refresh(cx);
+      }
       const snapshot = shared("better-sidebar.space-parents")?.[active?.id];
       if (snapshot?.root === this.root && snapshot.head && snapshot.head !== this.lastSeenHead) {
         this.lastSeenHead = snapshot.head;

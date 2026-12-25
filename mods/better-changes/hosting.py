@@ -184,7 +184,9 @@ class Forge:
             base = base.removeprefix("refs/heads/")
         title = item["title"]
         merged = item.get("is_merged") is True or item.get("merged") is True or item["state"] == "merged"
-        return dict(number=int(number), title=title, body=item.get("description" if self.lab else "body") or "",
+        conflict = (item.get("has_conflicts") is True or item.get("detailed_merge_status") == "conflict"
+                    or item.get("mergeable_state") == "dirty" or item.get("mergeable") is False and self.tea)
+        return dict(number=int(number), title=title, mergeable="CONFLICTING" if conflict else "UNKNOWN", body=item.get("description" if self.lab else "body") or "",
                     state="MERGED" if merged else "OPEN" if item["state"] in ("open", "opened") else "CLOSED",
                     headRefName=branch, headRefOid=sha, baseRefName=base, isCrossRepository=not same,
                     isDraft=bool(item.get("is_wip") or item.get("draft") or item.get("work_in_progress") or re.match(r"^(draft|wip):", title, re.I)))
@@ -231,7 +233,7 @@ class Forge:
     def merge(self, s, q):
         path = self.reviews + "/" + str(int(q["number"]))
         pr = self.normalize(self.call(path))
-        if (pr["isCrossRepository"] or pr["state"] != "OPEN" or pr["isDraft"]
+        if (pr["isCrossRepository"] or pr["state"] != "OPEN" or pr["isDraft"] or pr["mergeable"] == "CONFLICTING"
                 or pr["headRefOid"] != s["head"] or pr["headRefName"] != s["target"]
                 or pr["baseRefName"] != q["base"] or q["base"] == s["target"]):
             raise ValueError("请求或分支已变化，请刷新后再合并")

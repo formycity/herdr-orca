@@ -1,3 +1,4 @@
+import { ReviewConflict } from "./conflict-ui.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, InputState, Input } from "gpui-base";
 import { appHome, closeOverlay, exec, theme, setShared } from "herdr";
@@ -57,6 +58,8 @@ export class HostedIssues {
         if (this.number) {
           const data = await send("discussion", { page: this.commentsPage });
           this.item = data.item;
+          this.recovery = this.pr && this.item.state === "OPEN" && !this.item.isCrossRepository
+            ? new ReviewConflict(this.cwd, s.provider, s.repo, this.item, cx) : null;
           this.comments = data.comments;
           this.error = data.warning;
         } else {
@@ -110,6 +113,8 @@ export class HostedIssues {
       if (!this.pr) bar.child(button("state", i.state === "OPEN" ? "关闭议题" : "重新打开", cx => this.load(cx, "issueState")));
       box.child(bar);
       if (this.pr) content.child(div().text_color(t.dim).child(i.headRefName + " → " + i.baseRefName));
+      const recovery = this.recovery;
+      if (this.pr && recovery) content.child(recovery.render(() => this.item === i && !this.busy, this.host.overlay));
       content.child(div().whitespace_normal().child(i.body || "暂无描述"));
       for (const c of this.comments)
         content.child(v_flex().gap(6).p(12).rounded(8).bg(t.raised)

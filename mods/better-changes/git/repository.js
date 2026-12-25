@@ -158,6 +158,10 @@ export const gitMethods = {
     this.stagedCount = files.filter((f) => f.staged).length;
     this.conflictPaths = files.filter((f) => f.conflict).map((f) => f.path);
     this.conflicts = this.conflictPaths.length > 0;
+    if (this.conflicts || this.sourceState?.pause) {
+      this.merge = this.confirmReview = this.showReview = null;
+      if (this.conflicts && this.scope === "branch") this.scope = "all";
+    }
     this.error = null;
   },
 
@@ -401,7 +405,7 @@ export const gitMethods = {
       !this.root ||
       this.busy ||
       this.loading ||
-      this.conflicts ||
+      this.conflicts || this.sourceState?.pause ||
       this.contextKey() !== this.context
     )
       return false;

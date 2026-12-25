@@ -297,7 +297,7 @@ export default class ProjectSettings extends View {
         .child(this.section(t, "启动选项"))
         .child(this.row(t, "默认智能体", "在新工作区启动", this.pills(t, "ps-agent",
           [["", "上次使用"], ...this.agents.map((a) => [a.name, a.name])], this.agent, (v) => { this.agent = v; })))
-        .when(!this.machine, el => el.child(this.row(t, "Git 与 AI", "分支命名、提交信息与 PR",
+        .when(!this.machine, el => el.child(this.row(t, "Git 与 AI", "分支命名、提交、PR 与冲突解决",
           this.button(t, "ps-git-ai", "配置…", () => openOverlay({ mod: "better-config", kind: "dialog",
             width: 860, height: 620, props: { gitAIProject: p.main } })))))
         .child(this.prompts(t))

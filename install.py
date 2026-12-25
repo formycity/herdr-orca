@@ -45,6 +45,8 @@ def cnb_command():
 
 def payload(home, mac):
     yield "mods/better-changes/cnb-runtime.json", json.dumps(cnb_command()).encode()
+    for mod in ("better-changes", "issues"):
+        yield f"mods/{mod}/conflict-ui.js", (ROOT / "conflict-ui.js").read_bytes()
     bridge = runtime()
     for mod in BUNDLES:
         yield f"mods/{mod}/portable.js", bridge

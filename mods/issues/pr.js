@@ -5,7 +5,7 @@ import { exec, settings } from "herdr";
 
 export const PR_DETAIL = "number,title,body,author,state,isDraft,labels,assignees,milestone,createdAt,updatedAt,comments,url,"
   + "baseRefName,headRefName,headRefOid,isCrossRepository,reviewRequests,latestReviews,statusCheckRollup,closingIssuesReferences,additions,deletions,"
-  + "changedFiles,files,mergeStateStatus,reactionGroups";
+  + "changedFiles,files,mergeable,mergeStateStatus,reactionGroups";
 export const COLOR = { pass: "#3fb950", fail: "#f85149", pending: "#d29922", merged: "#a371f7", draft: "#6e7681" };
 export const MERGE = { squash: "压缩合并", merge: "创建合并提交", rebase: "变基合并" };
 const DIFF_LINES = 400;

@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "better-sidebar"))
 import ai_text
 import hosting
+import conflicts
 
 
 def run(*args, body=None):
@@ -28,7 +29,9 @@ def git(*args):
 
 def snapshot():
     branch = git("branch", "--show-current")
-    if not branch:
+    gitdir, common = git("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").splitlines()
+    pause = conflicts.paused(Path(gitdir))
+    if not branch and not pause:
         return {}
     remotes = git("remote").splitlines()
     refs = {}
@@ -59,8 +62,9 @@ def snapshot():
     repo = platform.get("repo", "")
     default = refs.get(prefix + "HEAD", ("", "", ""))[2].removeprefix(prefix)
     base = default or next((b for b in ("main", "master", "develop") if prefix + b in refs), "main")
-    gitdir, common = git("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").splitlines()
-    return dict(projectRoot=common.replace("\\", "/").removesuffix("/.git"),
+    if not branch:
+        head = git("rev-parse", "HEAD")
+    return dict(pause=pause, projectRoot=common.replace("\\", "/").removesuffix("/.git"),
                 linked=Path(gitdir) != Path(common), branch=branch, head=head, remote=remote, target=target, base=base,
                 repo=repo, server=server, provider=provider, ahead=ahead, behind=behind,
                 upstream=upstream, upstreamOid=refs[upstream][0] if upstream in refs else "",
@@ -144,8 +148,53 @@ def generate(revisions, q):
     return {"title": title.strip(), "body": body.strip()}
 
 
+def review_conflict(q, s):
+    if not s.get("repo") or s["repo"] != q["repo"] or s["provider"] != q["provider"]:
+        raise ValueError("仓库已变化，请重新打开请求")
+    number = int(q["number"])
+    if hosted(s):
+        api = hosting.Forge(s)
+        item = api.normalize(api.call(api.reviews + "/" + str(number)))
+    else:
+        item = json.loads(run("gh", "pr", "view", str(number), "--repo", s["repo"], "--json",
+                              "number,state,headRefName,headRefOid,baseRefName,baseRefOid,isCrossRepository"))
+    if item["number"] != number or item["baseRefName"] != q["base"] or item["headRefOid"] != q["head"]:
+        raise ValueError("请求已变化，请刷新后重试")
+    return dict(conflicts.preview(git, s, item), number=number)
+
+
+def recover(q):
+    # The Issues viewer can be opened from a terminal in a subdirectory.
+    s = snapshot()
+    if not s or (q.get("identity") and s["identity"] != q["identity"]):
+        raise ValueError("请先打开对应的工作区")
+    if q["action"] == "reviewConflict":
+        summary = review_conflict(q, s)
+        validate(s)
+        return dict(summary=summary, state=s)
+    s = validate(q)
+    if s["pause"] != q.get("pause"):
+        raise ValueError("Git 操作已变化，请刷新后重试")
+    files = conflicts.checked_files(git)
+    if q["action"] != "conflictAI":
+        return conflicts.finish(git, q["action"], s["pause"], files)
+    review = None
+    if q.get("number"):
+        if s["pause"] or files:
+            raise ValueError("请先在变更面板处理正在进行的 Git 操作")
+        review = review_conflict(q, s)
+        if review["oid"] != q["oid"] or validate(s)["pause"] or git("status", "--porcelain"):
+            raise ValueError("目标分支已更新或有未提交内容，请检查后刷新")
+    elif not files:
+        raise ValueError("没有待解决的冲突，请刷新")
+    return conflicts.agent_command(q["cli"], q.get("model", ""), s, files, review,
+                                   root=git("rev-parse", "--show-toplevel"))
+
+
 def handle(q):
     action = q["action"]
+    if action in ("reviewConflict", "conflictAI", "continueGit", "abortGit"):
+        return recover(q)
     if action == "aiTools":
         return {"tools": ai_text.inventory()}
     if action == "aiModels":
@@ -185,6 +234,8 @@ def handle(q):
     if action == "state":
         return snapshot()
     s = validate(q)
+    if s.get("pause") and action in ("pull", "sync", "push", "accept", "create"):
+        raise ValueError("请先完成当前 Git 操作")
     if action in ("fetch", "pull", "sync", "push"):
         return update(q, s)
     if action == "message":

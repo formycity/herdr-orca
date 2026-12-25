@@ -21,13 +21,13 @@ function parseNumstat(text) {
 
 // What each unmerged status means, in Git's X (yours) and Y (incoming) columns.
 const CONFLICT_KINDS = {
-  UU: "both edited",
-  AA: "both added",
-  DD: "both deleted",
-  DU: "deleted by you",
-  UD: "deleted incoming",
-  AU: "added by you",
-  UA: "added incoming",
+  UU: "双方修改",
+  AA: "双方新增",
+  DD: "双方删除",
+  DU: "当前删除",
+  UD: "传入删除",
+  AU: "当前新增",
+  UA: "传入新增",
 };
 
 /**

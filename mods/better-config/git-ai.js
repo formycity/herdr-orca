@@ -5,7 +5,7 @@ import { python, pathKey, gitAIChoice } from "./portable.js";
 
 export const AI_SECTION = "*git-ai";
 const SETTINGS = "orca.git-ai";
-const ACTIONS = { message: "提交信息", description: "PR / MR 标题和描述", branch: "自动命名分支" };
+const ACTIONS = { message: "提交信息", description: "PR / MR 标题和描述", branch: "自动命名分支", resolveConflicts: "冲突解决" };
 const CACHE_MS = 10 * 60 * 1000;
 
 async function probe(action, cli, main) {
