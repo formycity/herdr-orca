@@ -126,6 +126,7 @@ export const sidebarMethods = {
   },
 
   refreshAll(cx) {
+    this.refreshReview();
     this.refresh(cx);
     if (this.tab === "commit") this.loadCommits(cx);
     if (this.refreshSpinning) return;

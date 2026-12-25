@@ -47,7 +47,7 @@ export async function readCheckout(cwd, on) {
   // wake the Git-folder watch and create a refresh loop.
   const status = await exec(
     "git",
-    ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"],
+    ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "--untracked-files=no", "--ignore-submodules=all"],
     { cwd, on },
   );
   if (status.code !== 0) {
@@ -56,14 +56,11 @@ export async function readCheckout(cwd, on) {
   }
 
   // The repo's own .git folder names it; a worktree's top differs from it.
-  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
-  const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    cwd,
-    on,
-  });
-  if (top.code !== 0 || common.code !== 0) throw new Error("Cannot read repository metadata");
+  const meta = await exec("git", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"], { cwd, on });
+  const [top, common] = meta.stdout.trim().split(/\r?\n/);
+  if (meta.code !== 0 || !common) throw new Error("Cannot read repository metadata");
 
-  const repo = portablePath(common.stdout.trim());
+  const repo = portablePath(common);
   const info = {
     name: repo.endsWith("/.git")
       ? basename(repo.slice(0, -5))
@@ -72,9 +69,9 @@ export async function readCheckout(cwd, on) {
     ahead: 0,
     behind: 0,
     repo: JSON.stringify([on, repo]),
-    linked: pathKey(repo) !== pathKey(`${top.stdout.trim()}/.git`),
+    linked: pathKey(repo) !== pathKey(`${top}/.git`),
   };
-  info.root = portablePath(top.stdout.trim());
+  info.root = portablePath(top);
   if (!info.linked && !on) {
     const list = await exec("git", ["worktree", "list", "--porcelain", "-z"], {cwd});
     if (list.code === 0) info.linkedTrees = list.stdout.split("\0\0").slice(1).map(block => {
@@ -85,7 +82,8 @@ export async function readCheckout(cwd, on) {
     }).filter(Boolean);
   }
   for (const line of status.stdout.split("\n")) {
-    if (line.startsWith("# branch.head ")) info.branch = line.slice(14);
+    if (line.startsWith("# branch.oid ")) info.head = line.slice(13).trim();
+    else if (line.startsWith("# branch.head ")) info.branch = line.slice(14);
     else if (line.startsWith("# branch.ab ")) {
       const [ahead, behind] = line.slice(12).split(" ");
       info.ahead = Math.abs(parseInt(ahead, 10)) || 0;

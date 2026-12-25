@@ -7,7 +7,7 @@ const LOG_FORMAT = "--format=%H%x00%h%x00%an%x00%ae%x00%at%x00%s%x00%b%x1e";
 
 const lines = (text) => text.split("\n").filter(Boolean);
 
-export async function readStatus(git) {
+export async function readStatus(git, knownHead) {
   const status = await git([
     "status",
     "--porcelain=v1",
@@ -17,15 +17,16 @@ export async function readStatus(git) {
   ]);
   if (status.code !== 0) throw Error(status.stderr || "Cannot read changes");
 
+  const hasHead = knownHead ?? (await git(["rev-parse", "--verify", "HEAD"])).code === 0;
+  if (!status.stdout) return { files: [], hasHead };
   const staged = await git(["diff", "--cached", "--numstat", "-z", ...NO_HELPERS]);
   const unstaged = await git(["diff", "--numstat", "-z", ...NO_HELPERS]);
   if (staged.code !== 0) throw Error(staged.stderr || "Cannot read change statistics");
   if (unstaged.code !== 0) throw Error(unstaged.stderr || "Cannot read change statistics");
 
-  const head = await git(["rev-parse", "--verify", "HEAD"]);
   return {
     files: changedFiles(status.stdout, [staged.stdout, unstaged.stdout]),
-    hasHead: head.code === 0,
+    hasHead,
   };
 }
 
@@ -62,21 +63,27 @@ export async function readCommitted(git, previous, fileLimit, comparison = null)
     const against = comparison ?? await comparisonRef(git);
     if (!against) return null;
 
-    const base = await git(["merge-base", "HEAD", against.ref]);
-    const head = await git(["rev-parse", "--verify", "HEAD"]);
+    // 仅复用同一仓库、同一比较目标且两端提交均未改变的结果。
+    const pair = against.head && against.oid ? JSON.stringify([against.name, against.head, against.oid]) : null;
+    if (pair && previous?.pair === pair) return previous;
+    const base = await git(["merge-base", against.head || "HEAD", against.oid || against.ref]);
+    const head = against.head ? { code: 0, stdout: against.head } : await git(["rev-parse", "--verify", "HEAD"]);
     if (base.code !== 0 || head.code !== 0) return null;
     const from = base.stdout.trim();
     const key = `${against.name}:${from}:${head.stdout.trim()}`;
-    if (previous?.key === key) return previous;
+    if (previous?.key === key) return { ...previous, pair };
 
-    const numstat = await git(["diff", ...NO_HELPERS, "--numstat", "-z", from, "HEAD"]);
-    const names = await git(["diff", ...NO_HELPERS, "--name-status", "-z", from, "HEAD"]);
-    const commits = await git(["rev-list", `${from}..HEAD`]);
+    const tip = head.stdout.trim();
+    if (from === tip) return { key, pair, base: from, ref: against.ref, name: against.name,
+      total: 0, files: [], unpushed: new Set() };
+    const numstat = await git(["diff", ...NO_HELPERS, "--numstat", "-z", from, tip]);
+    const names = await git(["diff", ...NO_HELPERS, "--name-status", "-z", from, tip]);
+    const commits = await git(["rev-list", `${from}..${tip}`]);
     if (numstat.code !== 0 || names.code !== 0 || commits.code !== 0) return null;
 
     const files = commitFiles(numstat.stdout, names.stdout);
     return {
-      key,
+      key, pair,
       base: from,
       ref: against.ref,
       name: against.name,

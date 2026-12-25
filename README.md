@@ -40,6 +40,7 @@
 - 主按钮行为参考 [Orca 的状态判断](https://github.com/stablyai/orca/blob/main/src/shared/source-control/decisions/source-control-primary-action-decision.ts)，在 Herdr 中独立实现。
 
 - 有改动时点击 暂存文件 或逐个暂存，填写提交信息后点击提交。输入框内可按 macOS 的 Cmd+Enter 或 Windows 的 Ctrl+Enter。已有的 修改上次提交和提交历史 入口保留。
+- 本地文件变化会触发刷新，连续写入时合并处理。变更面板默认每 60 秒复查一次，窗口失焦时延长到 5 分钟，隐藏时暂停自动查询。侧栏、状态栏和变更面板共享 PR 状态，手动刷新无需等到下轮定时检查。
 - ↑ 和 ↓ 依据本地保存的远端引用计算。获取 刷新引用，拉取 只做快进，推送 推送到所示远端的同名分支并设置跟踪。优先选用跟踪的远端，其次是 origin 或唯一远端。新任务不会直接推到继承的不同名分支。
 - 同步 先获取更新。分叉时点击 Merge & 推送 才合并并推送。冲突时停止，保留现场供处理。没有强推。
 - GitHub.com 仓库需要安装 GitHub CLI 并执行 `gh auth login`。在非默认分支点击 创建 PR，已有 PR 会打开详情。可以编辑 目标分支、标题和描述，勾选 草稿。若分支尚未同步，先点击 推送、拉取 或 同步，再单独点击创建。支持同仓库 PR。
@@ -89,6 +90,7 @@ GitLab 和 Gitea 合并时会提交预期的源分支 SHA。Gitee 和 CNB 在合
 - 执行 `python3 -B tests/test_source_control.py` 验证本地远端同步、冲突、分支保护和模拟 PR 发布。
 - 执行 `node tests/cleanup.mjs` 验证删除工作区、合并证明和分支保护。
 - 执行 `node tests/actions.mjs` 验证主按钮状态和同步数量。
+- 执行 `node tests/pacing.mjs` 验证文件事件合并、慢查询退避和后台 PR 查询频率。
 - 执行 `node tests/paths.mjs` 验证 Windows 路径和随机命名。Node.js 仅用于开发测试。
 - 修改源码后执行安装命令。打包已提交的版本可用 `git archive --format=zip --prefix=herdr-orca/ -o Herdr-Orca-Portable.zip HEAD`。
 

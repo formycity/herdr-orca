@@ -32,9 +32,12 @@ def snapshot():
         return {}
     remotes = git("remote").splitlines()
     refs = {}
-    for row in git("for-each-ref", "--format=%(refname) %(objectname) %(upstream:remotename) %(symref) END",
+    upstream = ""
+    for row in git("for-each-ref", "--format=%(refname) %(objectname) %(upstream:remotename) %(symref) %(upstream) END",
                    "refs/heads", "refs/remotes").splitlines():
-        name, sha, remote, sym, _ = row.split(" ")
+        name, sha, remote, sym, upstream_ref, _ = row.split(" ")
+        if name == "refs/heads/" + branch:
+            upstream = upstream_ref
         refs[name] = (sha, remote, sym)
     head, remote, _ = refs.get("refs/heads/" + branch, ("", "", ""))
     remote = remote or ("origin" if "origin" in remotes else remotes[0] if len(remotes) == 1 else "")
@@ -46,7 +49,7 @@ def snapshot():
     prefix = f"refs/remotes/{remote}/"
     tracking = refs.get(prefix + target)
     ahead = behind = 0
-    if head and tracking:
+    if head and tracking and head != tracking[0]:
         ahead, behind = map(int, git("rev-list", "--left-right", "--count", head + "..." + tracking[0]).split())
     url = git("remote", "get-url", remote) if remote else ""
     push = git("remote", "get-url", "--push", "--all", remote) if remote else ""
@@ -59,6 +62,8 @@ def snapshot():
     gitdir, common = git("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").splitlines()
     return dict(linked=Path(gitdir) != Path(common), branch=branch, head=head, remote=remote, target=target, base=base,
                 repo=repo, server=server, provider=provider, ahead=ahead, behind=behind,
+                upstream=upstream, upstreamOid=refs[upstream][0] if upstream in refs else "",
+                baseOid=refs[prefix + base][0] if prefix + base in refs else "",
                 tracked=bool(tracking), identity=hashlib.sha256((url+"\n"+push+"\n"+server+"\n"+provider).encode()).hexdigest())
 
 
@@ -164,8 +169,8 @@ def handle(q):
             api = hosting.Forge(s)
             pr = api.lookup(s, include_closed=True)
             validate(s)
-        except (RuntimeError, ValueError):
-            return {"prs": [], "branch": s["branch"]}
+        except (RuntimeError, ValueError) as exc:
+            return {"error": str(exc)}
         if pr:
             pr.pop("body", None)
             pr.update(repository=s["repo"], provider=s["provider"], identity=s["identity"],

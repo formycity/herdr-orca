@@ -1,7 +1,8 @@
+import { reviewDue, BackgroundBudget } from "./review-pacing.js";
 import { hostingRequest } from "../portable.js";
 // Read-only PR discovery for each [machine, checkout]. This observer is separate
 // from space rendering so frequent redraws never launch Git or GitHub commands.
-import { exec, appHome, setShared } from "herdr";
+import { exec, appHome, setShared, shared, window } from "herdr";
 import * as fs from "fs/promises";
 
 // The last status, ETags and check times survive restarts, so a reopened app shows the
@@ -67,6 +68,9 @@ export class PRStatusObserver {
     this.cache = new Map(); // gh argument list -> short-lived response cache.
     this.probes = new Map(); // repository -> { at, etag, changed }: one conditional request a minute.
     this.loaded = false;
+    this.budget = new BackgroundBudget();
+    this.pending = new Map();
+    this.invalidated = new Set();
   }
 
   async load(cx) {
@@ -83,8 +87,15 @@ export class PRStatusObserver {
   }
 
   publishOpenPRs() {
-    const open = {}, merged = {};
-    for (const { prs } of this.entries.values()) {
+    const open = {}, merged = {}, reviews = {};
+    for (const [key, { prs, branch, updated }] of this.entries) {
+      const pr = prs?.[0];
+      if (pr) {
+        const { title, number, url, state, isDraft, identity, headRefOid, baseRefName, closingIssuesReferences } = pr;
+        reviews[key] = { branch, updated, title, number, url, state, isDraft, identity, headRefOid, baseRefName, closingIssuesReferences };
+        const place = this.places.get(key);
+        if (place?.root) reviews[prPlaceKey(place.machine, place.root)] = reviews[key];
+      }
       for (const pr of prs ?? []) {
         if (pr.provider || !pr.repository || pr.headRepository?.nameWithOwner?.toLowerCase() !== pr.repository.toLowerCase()) continue;
         const key = pr.repository.toLowerCase() + ":" + pr.headRefName;
@@ -92,6 +103,7 @@ export class PRStatusObserver {
         if (pr.state === "MERGED" && pr.headRefOid) merged[key + ":" + pr.headRefOid] = pr.number;
       }
     }
+    setShared("better-sidebar.reviews", reviews);
     setShared("better-sidebar.open-prs", open);
     setShared("better-sidebar.merged-prs", merged);
   }
@@ -126,53 +138,56 @@ export class PRStatusObserver {
       if (!this.loading) { this.loading = true; cx.spawn(async (cx) => this.load(cx)); }
       return;
     }
-    this.places = new Map(
-      places
-        .filter((place) => place.folder)
-        .map((place) => [prPlaceKey(place.machine, place.folder), place]),
-    );
+    this.places = new Map();
+    for (const place of places) {
+      if (!place.folder) continue;
+      const key = prPlaceKey(place.machine, place.folder);
+      if (!this.places.has(key) || place.active) this.places.set(key, place);
+    }
+    for (const key of this.invalidated) if (!this.places.has(key)) this.invalidated.delete(key);
     for (const key of this.entries.keys()) if (!this.places.has(key)) this.entries.delete(key);
     for (const key of this.checked.keys()) if (!this.places.has(key)) this.checked.delete(key);
     for (const [key, value] of this.cache)
       if (Date.now() - value.at >= ISSUE_TTL) this.cache.delete(key);
-    if (this.busy) return;
-
-    const due = [...this.places].filter(([key, place]) => {
-      const last = this.checked.get(key);
-      return !last || last.branch !== place.branch || Date.now() - last.at >= PR_POLL_MS;
-    });
-    // checkNew runs frequently. Do not spawn tasks or redraw on cache hits.
-    if (!due.length) return;
+    const signal = shared("better-changes.review-refresh");
+    if (signal && signal.at !== this.signalAt) {
+      this.signalAt = signal.at;
+      for (const [key, place] of this.places)
+        if (!place.machine && (signal.root === place.root || signal.root === place.folder)) this.invalidated.add(key);
+    }
+    if (this.busy || window()?.visible === false) return;
+    const now = Date.now();
+    const due = [...this.places].filter(([key, place]) => place.branch && (place.machine || place.root) &&
+      (this.invalidated.has(key) || reviewDue(this.checked.get(key), place, now)));
+    const next = due.find(([key]) => this.invalidated.has(key)) || due.find(([, p]) => p.active)
+      || (due.length && this.budget.take(now) && due[0]);
+    if (!next) return;
+    const [key, place] = next;
+    const force = this.invalidated.delete(key);
     this.busy = true;
-    cx.spawn(async (cx) => {
+    cx.spawn(async cx => {
       try {
-        for (const [key, place] of due) {
-          if (!this.isCurrent(key, place)) continue;
-          this.checked.set(key, { at: Date.now(), branch: place.branch });
-          try {
-            const { prs, issue, kept } = await this.lookup(place, this.entries.get(key));
-            if (this.isCurrent(key, place)) {
-              const previous = this.entries.get(key);
-              this.entries.set(key, { prs, issue, branch: place.branch, updated: kept ? previous.updated : Date.now() });
-            }
-          } catch (error) {
-            if (this.isCurrent(key, place)) {
-              const previous = this.entries.get(key);
-              // Retain last-good status on a network error, but never carry a
-              // previous branch's PR across a branch switch.
-              this.entries.set(key, {
-                prs: previous?.branch === place.branch ? previous.prs : [],
-                issue: previous?.branch === place.branch ? previous.issue : null,
-                branch: place.branch,
-                error: error.message,
-                updated: previous?.updated,
-              });
-            }
-          }
-          cx.notify();
+        const { prs, issue, branch, kept } = await this.lookup(place, this.entries.get(key), force);
+        if (!this.isCurrent(key, place)) return;
+        if (branch !== place.branch) {
+          this.checked.set(key, { at: Date.now(), branch: place.branch, head: place.head });
+          return;
         }
+        this.entries.set(key, { prs, issue, branch, updated: kept ? this.entries.get(key)?.updated : Date.now() });
+        this.checked.set(key, { at: Date.now(), branch, head: place.head, empty: !prs.length });
+      } catch (error) {
+        if (!this.isCurrent(key, place)) return;
+        const previous = this.entries.get(key);
+        const last = this.checked.get(key);
+        const failures = last?.branch === place.branch ? (last.failures || 0) + 1 : 1;
+        this.checked.set(key, { at: Date.now(), branch: place.branch, head: place.head, failures });
+        this.entries.set(key, {
+          ...(previous?.branch === place.branch ? previous : { prs: [], issue: null }),
+          branch: place.branch, error: error.message,
+        });
       } finally {
         this.busy = false;
+        cx.notify();
         await this.save();
       }
     });
@@ -191,7 +206,7 @@ export class PRStatusObserver {
         const { prs, issue, branch } = await this.lookup(place, null, true);
         if (this.places.get(key)?.branch !== branch) { done?.(null, false); return; }
         this.entries.set(key, { prs, issue, branch, updated: Date.now() });
-        this.checked.set(key, { at: Date.now(), branch });
+        this.checked.set(key, { at: Date.now(), branch, head: this.places.get(key)?.head, empty: !prs.length });
       } catch { ok = false; }
       cx.notify();
       await this.save();
@@ -203,11 +218,20 @@ export class PRStatusObserver {
   // A lookup may finish after navigation or a branch switch. Publish only if
   // the caller's checkout snapshot still describes a tracked space.
   isCurrent(key, place) {
-    return this.places.has(key) && this.places.get(key).branch === place.branch;
+    return this.places.has(key) && this.places.get(key).branch === place.branch && this.places.get(key).head === place.head;
   }
 
   // force: a hovered row; ask GitHub now, CI included, whatever the probe says.
-  async lookup(place, previous, force = false) {
+  lookup(place, previous, force = false) {
+    const current = this.places.get(prPlaceKey(place.machine, place.folder)) ?? place;
+    const key = JSON.stringify([current.machine ?? null, current.root || current.folder, current.branch, current.head]);
+    if (!this.pending.has(key)) {
+      this.pending.set(key, this.readReview(current, previous, force).finally(() => this.pending.delete(key)));
+    }
+    return this.pending.get(key);
+  }
+
+  async readReview(place, previous, force) {
     const git = (args) =>
       exec("git", ["--no-optional-locks", ...args], { cwd: place.folder, on: place.machine });
     const head = await git(["symbolic-ref", "--quiet", "--short", "HEAD"]);
@@ -216,11 +240,11 @@ export class PRStatusObserver {
       throw new Error("Cannot read checkout branch");
     }
     const branch = head.stdout.trim();
-    if (!place.machine) {
+    const { repositories, onlyGitHub } = await this.repositories(git);
+    if (!place.machine && !onlyGitHub) {
       const status = await hostingRequest(exec, appHome(), place.folder, { action: "badge" });
       if (status.prs) return { ...status, issue: null };
     }
-    const repositories = await this.repositories(git);
     // Same branch, nothing changed on GitHub, and not yet due: keep what's shown.
     const fresh = force || (await this.repoChanged(repositories));
     if (previous?.branch === branch && !previous.error && !fresh && Date.now() - (previous.updated ?? 0) < standFor(previous.prs))
@@ -233,13 +257,14 @@ export class PRStatusObserver {
     const remotes = await git(["remote"]);
     if (remotes.code !== 0) throw new Error("Cannot read Git remotes");
     const repositories = new Set();
-    for (const name of remotes.stdout.trim().split(/\r?\n/).filter(Boolean)) {
+    const names = remotes.stdout.trim().split(/\r?\n/).filter(Boolean);
+    for (const name of names) {
       const result = await git(["remote", "get-url", name]);
       if (result.code !== 0) throw new Error("Cannot read Git remote URL");
       const repository = githubRepository(result.stdout);
       if (repository) repositories.add(repository);
     }
-    return repositories;
+    return { repositories, onlyGitHub: names.length === repositories.size };
   }
 
   // The issue this checkout works on: the link Start wrote, the PR's closing references

@@ -75,6 +75,7 @@ export const gitMethods = {
     if (context !== this.context) this.startNewContext(context);
     if (!cwd) return;
 
+    this.pacing.start(Date.now());
     this.loading = true;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -83,6 +84,7 @@ export const gitMethods = {
       } catch (error) {
         if (this.isCurrent(context)) this.error = error.message;
       } finally {
+        this.pacing.finish(Date.now());
         this.loading = false;
         cx.notify();
       }
@@ -129,7 +131,11 @@ export const gitMethods = {
 
     const root = top.stdout.trim();
     const git = (args) => this.git(args, root, on);
-    const status = await readStatus(git);
+    this.root = root;
+    this.on = on;
+    if (this.mode === "sidebar") await this.readSource(context, cx);
+    if (!this.isCurrent(context)) return;
+    const status = await readStatus(git, this.sourceState?.head ? true : undefined);
     if (!this.isCurrent(context)) return;
     this.storeStatus(root, on, status);
     this.watch(root, cx);
@@ -156,19 +162,21 @@ export const gitMethods = {
   },
 
   async readSidebarState(git, context, cx) {
-    const committed = await readCommitted(git, this.committed, this.settings.limits.files);
-    const { branch, repo } = await readBranchAndRepo(git);
+    const s = this.sourceState;
+    const upstream = s?.upstreamOid && s.upstream.startsWith("refs/remotes/") ? {
+      name: s.upstream.slice(13), ref: "@{u}", head: s.head, oid: s.upstreamOid,
+    } : null;
+    const committed = await readCommitted(git, this.committed, this.settings.limits.files, upstream);
+    const { branch, repo } = s ? { branch: s.branch, repo: s.provider === "GitHub" ? s.repo : null }
+      : await readBranchAndRepo(git);
     if (!this.isCurrent(context)) return;
     this.committed = committed;
     this.branch = branch;
     this.repo = repo;
-    await this.readSource(context, cx);
-    if (!this.isCurrent(context)) return;
     // Keep the review diff after push. History still counts against the upstream.
-    const s = this.sourceState;
     const name = s?.remote && s.remote + "/" + (this.pr?.baseRefName || s.base);
     const review = name && name !== committed?.name
-      ? await readCommitted(git, this.review, this.settings.limits.files, { ref: "refs/remotes/" + name, name })
+      ? await readCommitted(git, this.review, this.settings.limits.files, { ref: "refs/remotes/" + name, name, head: s.head, oid: name === s.remote + "/" + s.base ? s.baseOid : null })
       : null;
     if (!this.isCurrent(context)) return;
     this.review = review || committed;
@@ -190,7 +198,10 @@ export const gitMethods = {
         while (this.watchState === state) {
           await state.request;
           if (this.watchState !== state) return;
-          this.refresh(cx);
+          if (this.pacing.pending === null) {
+            this.pacing.signal(Date.now());
+            cx.timer.after(125, next => { if (this.watchState === state) this.autoRefresh(next); });
+          }
           if (this.watchState !== state) return;
           state.request = watchFolder(root);
         }

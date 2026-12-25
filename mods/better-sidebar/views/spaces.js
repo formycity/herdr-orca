@@ -330,6 +330,13 @@ export class Spaces {
 
   checkNew(cx) {
     const now = Date.now();
+    const win = window();
+    if (win?.visible === false && this.wasVisible === false) {
+      this.retryFailedWrites(cx);
+      return;
+    }
+    if (win?.active === false && this.wasVisible === win.visible && now - this.lastPoll < 1000) return;
+    this.lastPoll = now;
     const sp = spaces();
     const active = sp.find((w) => w.active)?.id ?? null;
     if (active !== this.revealed) {
@@ -347,8 +354,15 @@ export class Spaces {
     const checkouts = indexCheckouts(sp, ps);
     this.fileNewSpaces(sp, checkouts.bySpace, cx);
     this.followFolders(sp, checkouts.bySpace, cx);
+    const returned = this.wasVisible === false && window()?.visible;
     this.reloadWhenVisible(cx, allMachines);
     this.retryFailedWrites(cx);
+    if (window()?.visible === false) return;
+    const selected = checkouts.bySpace.get(active)?.key;
+    if (returned || this.activeKey !== selected) {
+      this.activeKey = selected;
+      if (selected) this.checked[selected] = 0;
+    }
     this.publishParents(sp, checkouts.bySpace);
     const groups = readGroups();
     this.publishFolderPaths(sp, checkouts.bySpace, groups);
@@ -356,12 +370,31 @@ export class Spaces {
     if (this.settings.pull_request_status) {
       const places = sp.map((space) => {
         const { folder, branch, key } = checkouts.bySpace.get(space.id);
-        return { folder, machine: space.machine, branch: branch ?? this.git[key]?.branch };
+        return { folder, machine: space.machine, branch: branch ?? this.git[key]?.branch,
+          root: this.git[key]?.root, head: this.git[key]?.head, active: space.id === active && win?.active !== false };
       });
       this.prObserver.refresh(places, cx);
     }
     const due = this.due(now, ps, checkouts, machineList, cx);
+    if (returned && selected) due.add(selected);
+    for (const [key, until] of this.gitChanges ?? []) {
+      if (now < until) continue;
+      this.gitChanges.delete(key);
+      if (this.git[key]) due.add(key);
+    }
     if (due.size) this.refreshGit(due, cx);
+    const summary = shared("better-changes.checkout");
+    if (summary && summary.at !== this.summaryAt) {
+      this.summaryAt = summary.at;
+      const info = this.git[selected];
+      if (info && pathKey(info.root) === pathKey(summary.root) &&
+          !checkouts.bySpace.get(active)?.machine && info.branch === summary.branch && info.head === summary.head &&
+          (info.ahead !== summary.ahead || info.behind !== summary.behind)) {
+        info.ahead = summary.ahead;
+        info.behind = summary.behind;
+        cx.notify();
+      }
+    }
     this.askIcons(now, cx);
     if (paneChanged || sp.some((s) => !this.shown.has(s.id))) cx.notify();
   }
@@ -483,7 +516,8 @@ export class Spaces {
     for (const [key, machine] of used) {
       const watched = this.git[key] || this.unsure.has(key);
       const shown = !this.folded.has(machine);
-      if (watched && shown && now - (this.checked[key] ?? 0) > every) due.add(key);
+      const interval = this.unsure.has(key) ? every : Math.max(every, key === this.activeKey ? 60000 : 300000);
+      if (watched && shown && now - (this.checked[key] ?? 0) > interval) due.add(key);
     }
   }
 
@@ -525,7 +559,10 @@ export class Spaces {
       while (this.pending.size) {
         const keys = [...this.pending];
         this.pending.clear();
-        for (const key of keys) await this.check(key, cx);
+        for (const key of keys) {
+          if (window()?.visible === false) { this.checked[key] = 0; continue; }
+          await this.check(key, cx);
+        }
       }
       const used = new Set(
         Object.values(this.git)
@@ -544,6 +581,7 @@ export class Spaces {
 
   // One place's git. A failure to ask (the machine is away) keeps what it showed.
   async check(key, cx) {
+    this.gitChanges?.delete(key);
     const [on, cwd] = JSON.parse(key);
     this.checked[key] = Date.now();
     this.unsure.delete(key);
@@ -565,11 +603,12 @@ export class Spaces {
         while (this.watching.has(repo)) {
           await watchFolder(repo);
           const mine = JSON.stringify([null, repo]);
-          if (this.watching.has(repo))
-            this.refreshGit(
-              Object.keys(this.git).filter((k) => this.git[k]?.repo === mine),
-              cx,
-            );
+          this.gitChanges ??= new Map();
+          for (const key of Object.keys(this.git)) {
+            if (this.git[key]?.repo !== mine || this.gitChanges.has(key)) continue;
+            const gap = window()?.active && key === this.activeKey ? 3000 : 60000;
+            this.gitChanges.set(key, Math.max(Date.now() + 125, (this.checked[key] ?? 0) + gap));
+          }
         }
       } catch {
         this.watching.delete(repo);
@@ -613,7 +652,7 @@ export class Spaces {
         .replace(/\/\.git\/?$/, "")
         .split("/")
         .pop();
-      parents[w.id] = { key: g.repo, cwd: checkouts.get(w.id).folder, branch: g.branch, label: (main && shownName(main.w, main.g, settings)) || folder };
+      parents[w.id] = { key: g.repo, cwd: checkouts.get(w.id).folder, branch: g.branch, head: g.head, root: g.root, label: (main && shownName(main.w, main.g, settings)) || folder };
     }
     const text = JSON.stringify(parents);
     if (text === this.parentsText) return;

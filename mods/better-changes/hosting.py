@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from urllib import error, parse, request
+from urllib import parse
 
 CONFIG = Path(__file__).resolve().parents[2] / "data" / "better-changes" / "hosting.json"
 PUBLIC = {"https://cnb.cool": "CNB", "https://gitlab.com": "GitLab", "https://gitee.com": "Gitee"}
@@ -123,11 +123,6 @@ def configure(q):
     return {"instances": saved, "status": "已移除" if server not in saved else "已连接 · " + login}
 
 
-class NoRedirect(request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
 class Forge:
     def __init__(self, state, token=None):
         self.server, self.kind, self.repo = state["server"], state["provider"], state["repo"]
@@ -157,6 +152,12 @@ class Forge:
     def call(self, path, method="GET", data=None):
         if self.cli:
             return cnb_cli.call(self.repo, self.project, path, method, data)
+        from urllib import request, error
+
+        class NoRedirect(request.HTTPRedirectHandler):
+            def redirect_request(self, *args):
+                return None
+
         body = json.dumps(data).encode() if data is not None else None
         req = request.Request(self.api + path, body, {**self.headers, "Content-Type": "application/json"}, method=method)
         try:

@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const load = file => import("data:text/javascript;base64," + readFileSync(new URL(file, import.meta.url)).toString("base64"));
+const { RefreshPacing } = await load("../mods/better-changes/git/pacing.js");
+const { reviewDue, BackgroundBudget } = await load("../mods/better-sidebar/git/review-pacing.js");
+
+const p = new RefreshPacing();
+p.start(100);
+p.finish(200);
+assert(!p.due(60199, true));
+assert(p.due(60200, true));
+for (let i = 0; i < 100; i++) p.signal(5000 + i);
+assert(!p.due(5124, true));
+assert(p.due(5125, true));
+p.start(5125);
+p.signal(5200);
+p.finish(5400);
+assert(!p.due(8399, true));
+assert(p.due(8400, true));
+assert(!p.due(8400, false));
+assert(p.due(65400, false));
+p.start(9000);
+p.finish(19000);
+p.signal(19100);
+assert(!p.due(28999, true));
+assert(p.due(29000, true));
+p.start(30000);
+p.finish(440000);
+assert.equal(p.cost, 300000);
+
+const last = { at: 0, branch: "task", head: "abc", empty: true };
+const place = { branch: "task", head: "abc" };
+assert(!reviewDue(last, place, 899999));
+assert(reviewDue(last, place, 900000));
+assert(reviewDue(last, { ...place, active: true }, 60000));
+assert(reviewDue(last, { ...place, head: "def" }, 100));
+assert(!reviewDue({ ...last, failures: 3 }, { ...place, active: true }, 239999));
+assert(reviewDue({ ...last, failures: 3 }, place, 240000));
+const budget = new BackgroundBudget();
+assert(budget.take(0));
+assert(!budget.take(9999));
+for (let i = 1; i < 20; i++) assert(budget.take(i * 10000));
+assert(!budget.take(299999));
+assert(budget.take(300000));
+console.log("Git 刷新节流、尾随刷新、慢查询退避和后台 PR 预算通过");

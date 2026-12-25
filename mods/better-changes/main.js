@@ -9,21 +9,22 @@
 // but the token colours: syntax.js colours a diff's code, and Better Files has the same file.
 import { View } from "gpui-kit";
 import { InputState, TextareaState } from "gpui-base";
-import { props, shared, setShared, nextCommand, layout, run, notify, closeOverlay, checking } from "herdr";
+import { spaces, window, props, shared, setShared, nextCommand, layout, run, notify, closeOverlay, checking } from "herdr";
 import { loadSettings, duration } from "./settings.js";
 import { followFileIcons } from "./file-icons.js";
 import { panelCommands } from "./panel.js";
 import { sourceMethods } from "./views/source.js";
+import { RefreshPacing } from "./git/pacing.js";
 import { gitMethods } from "./git/repository.js";
 import { sidebarMethods } from "./views/sidebar.js";
 import { diffMethods } from "./views/diff.js";
 import { paneHeaderMethods } from "./views/pane-header.js";
 
 const CONTEXT_POLL_MS = 300;
-const STATUS_POLL_MS = 10000;
+const STATUS_POLL_MS = 60000;
 // Preferences a person may change in the installed mod.json under `settings`.
 const DEFAULT_SETTINGS = {
-  refresh: { status: "10s" },
+  refresh: { status: "60s" },
   limits: { files: 1000, diff_lines: 1500, line_length: 4000, commits_per_page: 50 },
   default: { view: "tree", diff: "inline" },
   panel: { toggle: false },
@@ -53,6 +54,7 @@ class BetterChanges extends View {
       return;
     }
     this.mode = p.mode ?? "sidebar";
+    this.pacing = new RefreshPacing();
     this.diffSpace = p.space;
     this.source = p.source;
     this.settings = DEFAULT_SETTINGS;
@@ -86,10 +88,11 @@ class BetterChanges extends View {
     cx.spawn(async (cx) => {
       for (;;) this.command(await nextCommand(), cx);
     });
-    this.refresh(cx);
+    this.autoRefresh(cx);
   }
 
   close() {
+    this.disposed = true;
     this.stopWatching();
   }
 
@@ -158,9 +161,7 @@ class BetterChanges extends View {
         setShared("better-changes.diff-layout", this.diffLayout);
       }
       // A floor, so a bare number read as milliseconds cannot spin Git.
-      cx.timer.every(Math.max(1000, duration(settings.refresh.status, STATUS_POLL_MS)), (cx) =>
-        this.refresh(cx),
-      );
+      this.pacing.interval = Math.max(1000, duration(settings.refresh.status, STATUS_POLL_MS));
       cx.notify();
     });
   }
@@ -178,14 +179,36 @@ class BetterChanges extends View {
     }
   }
 
+  autoRefresh(cx) {
+    if (this.disposed) return;
+    const w = window();
+    if (w?.visible === false) { this.hidden = true; return; }
+    const context = this.contextKey();
+    if (this.loading || this.busy) return;
+    if (this.mode === "sidebar" && !this.on && this.root) {
+      const active = spaces().find(s => s.active);
+      const snapshot = shared("better-sidebar.space-parents")?.[active?.id];
+      if (snapshot?.root === this.root && snapshot.head && snapshot.head !== this.lastSeenHead) {
+        this.lastSeenHead = snapshot.head;
+        if (snapshot.head !== this.sourceState?.head) this.pacing.signal(Date.now());
+      }
+    }
+    if (this.hidden || context !== this.context || this.pacing.due(Date.now(), w?.active !== false)) {
+      this.hidden = false;
+      this.refresh(cx);
+    }
+  }
+
   follow(cx) {
+    this.autoRefresh(cx);
+    if (this.hidden) return;
     const style = shared("better-changes.diff-layout");
     if (style && style !== this.diffLayout) {
       this.diffLayout = style;
       localStorage.setItem("diff-layout", style);
       cx.notify();
     }
-    if (this.contextKey() !== this.context) this.refresh(cx);
+
     if (this.mode === "diff") {
       this.syncSelection(cx);
       if (this.root && this.path && this.shownFull !== this.fullFile()) this.loadDiff(cx);

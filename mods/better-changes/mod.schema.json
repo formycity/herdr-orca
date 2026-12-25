@@ -80,7 +80,7 @@
               ],
               "format": "duration",
               "pattern": "^\\s*\\d+(\\.\\d+)?\\s*(ms|s|m|h)\\s*$",
-              "default": "10s"
+              "default": "60s"
             }
           }
         },

@@ -44,7 +44,6 @@ export const sourceMethods = {
       data.provider = f.kind;
     }
     if (action === "accept") Object.assign(data, { number: this.pr.number, base: this.pr.baseRefName });
-    this.reviewRevision = (this.reviewRevision || 0) + 1;
     this.busy = true;
     this.note = this.feedback = this.confirmReview = null;
     cx.notify();
@@ -53,13 +52,14 @@ export const sourceMethods = {
         const result = await request(root, data);
         if (!this.isCurrent(context)) return;
         if (result.instances) {
-          this.nextHostedCheck = 0;
+          this.refreshReview();
           this.platformForm = { instances: result.instances,
             server: field("https://git.example.com", 1, data.provider && data.provider !== "GitHub" ? data.server : ""),
             kind: data.provider && data.provider !== "GitHub" ? data.provider : "GitLab" };
         }
         if (result.pr) {
           this.pr = result.pr;
+          this.refreshReview();
           this.showReview = true;
           if (result.pr.state !== "MERGED") this.feedback = "合并状态待确认，请刷新";
         }
@@ -136,7 +136,6 @@ export const sourceMethods = {
   },
 
   clearSource() {
-    this.nextHostedCheck = 0;
     this.showReview = this.confirmReview = null;
     this.scopeOpen = this.filterOpen = false;
     this.fileFilter?.set_value("");
@@ -163,21 +162,9 @@ export const sourceMethods = {
         this.feedback = null;
       }
       this.sourceState = s.branch ? s : null;
-      if (s.repo && s.provider !== "GitHub" && s.head && s.target !== s.base &&
-          !this.busy && !this.showReview && !this.prForm && !this.platformForm &&
-          (!this.nextHostedCheck || last?.head !== s.head || Date.now() >= this.nextHostedCheck)) {
-        this.nextHostedCheck = Date.now() + 60000;
-        const revision = this.reviewRevision;
-        const root = this.root;
-        cx.spawn(async next => {
-          const result = await request(root, { ...s, action: "lookup" }).catch(() => null);
-          if (!result) return;
-          if (!this.isCurrent(context) || this.busy || this.prForm || this.showReview ||
-              this.reviewRevision !== revision || this.sourceState?.identity !== s.identity ||
-              this.sourceState?.head !== s.head || this.sourceState?.branch !== s.branch) return;
-          this.pr = result.pr;
-          next.notify();
-        });
+      if (s.tracked && s.upstream === "refs/remotes/" + s.remote + "/" + s.branch) {
+        setShared("better-changes.checkout", { root: this.root, head: s.head, branch: s.branch,
+          ahead: s.ahead, behind: s.behind, at: Date.now() });
       }
     } catch (e) {
       if (this.isCurrent(context)) {
@@ -202,7 +189,6 @@ export const sourceMethods = {
     if (form) Object.assign(data, {
       base: form.base.value().trim(), title: form.title.value(), body: form.body.value(), draft: form.draft,
     });
-    this.reviewRevision = (this.reviewRevision || 0) + 1;
     this.busy = true;
     this.operation = action;
     this.note = this.feedback = this.merge = null;
@@ -214,7 +200,9 @@ export const sourceMethods = {
         if (result.merge) this.merge = result.merge;
         if (result.status) {
           this.feedback = result.status;
-          setShared("better-changes.reload", { root, on: null, at: Date.now() });
+          this.reload = Date.now();
+          setShared("better-changes.reload", { root, on: null, at: this.reload });
+          this.refreshReview();
         }
         if (action === "message" && messageRevision === this.messageRevision) {
           this.message = result.title;
@@ -224,6 +212,7 @@ export const sourceMethods = {
         if (result.pr) {
           this.prIntent = false;
           this.pr = result.pr;
+          this.refreshReview();
           this.prForm = null;
           this.confirmReview = false;
           if (s.provider === "GitHub") this.openPR();
@@ -290,10 +279,26 @@ export const sourceMethods = {
       openOverlay({ mod: "my-worktree", kind: "dialog", width: 480, height: 400, props: target });
   },
 
+  refreshReview() {
+    setShared("better-changes.review-refresh", { root: this.root, at: Date.now() });
+  },
+
+  displayedReview() {
+    const s = this.sourceState;
+    if (!s || this.showReview) return this.pr;
+    const key = JSON.stringify([this.on ?? null, this.root]);
+    const pr = shared("better-sidebar.reviews")?.[key];
+    if (pr?.identity !== s.identity || pr?.branch !== s.branch || pr.state === "CLOSED") return this.pr;
+    return pr;
+  },
+
   mergedNumber() {
     const s = this.sourceState;
     if (!s?.repo) return null;
-    if (s.provider !== "GitHub") return this.pr?.state === "MERGED" && this.pr.headRefOid === s.head ? this.pr.number : null;
+    if (s.provider !== "GitHub") {
+      const pr = this.displayedReview();
+      return pr?.state === "MERGED" && pr.headRefOid === s.head ? pr.number : null;
+    }
     const key = s.repo.toLowerCase() + ":" + s.target + ":" + s.head;
     const event = shared("issues.merged");
     if (event?.key === key) return event.number;
@@ -316,7 +321,10 @@ export const sourceMethods = {
 
   prNumber() {
     const s = this.sourceState;
-    if (s.provider !== "GitHub") return this.pr?.number;
+    if (s.provider !== "GitHub") {
+      const pr = this.displayedReview();
+      return pr?.state === "OPEN" ? pr.number : this.mergedNumber();
+    }
     return this.mergedNumber() || this.pr?.number || shared("better-sidebar.open-prs")?.[s.repo.toLowerCase() + ":" + s.target];
   },
 
@@ -324,7 +332,7 @@ export const sourceMethods = {
     const s = this.sourceState;
     const t = theme();
     const number = this.prNumber();
-    const base = this.pr?.baseRefName || s.base;
+    const base = this.displayedReview()?.baseRefName || s.base;
     const branch = row().gap(7).child(Icon("branch"))
       .child(stretch().font_medium().tooltip(s.branch).child(s.branch));
     if (s.ahead || s.behind)

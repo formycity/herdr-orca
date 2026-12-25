@@ -1,19 +1,8 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, theme, run, window, keys, props, exec, shared } from "herdr";
-
-const PR_EVERY = 60 * 1000; // ms, re-check the focused branch's PR
-const PR_FIELDS = "number,title,state,isDraft,url,closingIssuesReferences";
+import { spaces, panes, theme, run, window, keys, props, shared } from "herdr";
 
 export default class WorkspaceStatus extends View {
-  init(_props, cx) {
-    this.prs = {};    // "machine|cwd|branch" → PR json, or null when there is none
-    this.busy = {};
-    this.key = null;
-    if (props()?.part === "machine") return;
-    cx.timer.every(PR_EVERY, (cx) => this.fetchPr(this.target(), cx));
-  }
-
   // The focused terminal's folder and branch, on its space's machine.
   target() {
     const pane = panes().find((p) => p.focused);
@@ -22,23 +11,7 @@ export default class WorkspaceStatus extends View {
     const current = shared("better-sidebar.space-parents")?.[space?.id];
     const branch = (current?.cwd === pane.cwd && current.branch) || pane.branch;
     if (!branch) return null;
-    return { cwd: pane.cwd, branch, on: space?.machine ?? null, key: `${space?.machine ?? ""}|${pane.cwd}|${branch}` };
-  }
-
-  fetchPr(tg, cx) {
-    if (!tg || this.busy[tg.key]) return;
-    this.busy[tg.key] = true;
-    cx.spawn(async (cx) => {
-      try {
-        const r = await exec("gh", ["pr", "view", tg.branch, "--json", PR_FIELDS], { cwd: tg.cwd, on: tg.on });
-        // Non-zero is "no PR for this branch" (or not a GitHub repo): show nothing.
-        this.prs[tg.key] = r.code === 0 ? JSON.parse(r.stdout) : null;
-      } catch {
-        // gh missing or offline: keep the last answer
-      }
-      this.busy[tg.key] = false;
-      cx.notify();
-    });
+    return { cwd: pane.cwd, branch, on: space?.machine ?? null, key: JSON.stringify([space?.machine ?? null, pane.cwd]) };
   }
 
   // The palette key as actually bound, not a hardcoded one; without a
@@ -59,7 +32,7 @@ export default class WorkspaceStatus extends View {
     const status = merged ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
     const issues = pr.closingIssuesReferences ?? [];
     const icon = (id, name, c, tip, url) => div().id(id).cursor_pointer().tooltip(tip)
-      .on_click(() => exec("open", [url]))
+      .on_click((_, cx) => cx.open_url(url))
       .child(svg(`mods/my-status/icons/${name}.svg`).size(14).text_color(c));
     return [
       issues.length > 0 && icon("issue", "issue", t.muted, `Linked: ${issues.map((i) => `#${i.number}`).join(", ")}`, issues[0].url),
@@ -76,10 +49,9 @@ export default class WorkspaceStatus extends View {
     let pr = null, branch = space?.branch;
     if (part !== "machine") {
       const tg = this.target();
-      if (tg && tg.key !== this.key) this.fetchPr(tg, cx);
       branch = tg?.branch ?? branch;
-      this.key = tg?.key ?? null;
-      pr = tg ? this.prs[tg.key] : null;
+      const entry = tg && shared("better-sidebar.reviews")?.[tg.key];
+      pr = entry?.branch === branch ? entry : null;
     }
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .when(part !== "commands", el => el.child(label(space?.machine ? "server" : "monitor", space?.machine ?? "本机")))
