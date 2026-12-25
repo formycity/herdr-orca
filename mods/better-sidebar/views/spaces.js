@@ -1929,12 +1929,9 @@ export class Spaces {
         ),
       )
       .when(hovered, el => el.child(button("repo-menu", "ellipsis", "Space options", () => this.menu(w))))
-      .child(IconButton({ id: "quick-" + w.id, icon: "plus", label: "New worktree", iconSize: 13, muted: true })
-        .size(22).on_mouse_down("left", (_e, cx) => {
-          cx.stop_propagation();
-          openOverlay({ mod: "new-worktree", kind: "dialog", width: 560, height: 780,
-            props: { space: w.id, folder: g.root ?? spaceFolder(w, panes()), quick: !w.machine } });
-        }));
+      .child(button("new-worktree", "plus", "New worktree", () =>
+        openOverlay({ mod: "new-worktree", kind: "dialog", width: 560, height: 780,
+          props: { space: w.id, folder: g.root ?? spaceFolder(w, panes()) } })));
   }
 
   foldLabel(kids, agents, folded) {

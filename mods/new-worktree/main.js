@@ -48,7 +48,6 @@ export default class NewWorktree extends View {
     this.name = this.field_(cx, "", "Follows the folder name", () => {});
     (this.mode === "new" ? this.branch : this.search).focus();
     if (checking()) return;
-    this.quick = !!p.quick;
     cx.spawn(async (cx) => {
       this.agents = (await knownAgents({ on: this.on }).catch(() => [])).filter((a) => a.installed);
       if (this.agent == null) this.agent = this.agents.find((a) => /codex/i.test(a.name))?.name ?? "";
@@ -79,10 +78,10 @@ export default class NewWorktree extends View {
     }
     this.home = this.on ? (await exec("sh", ["-c", 'printf %s "$HOME"'], { on: this.on }).catch(() => null))?.stdout?.trim() : portablePath(home());
     const start = await repoOf(folder || place(this.space), this.on);
-    if (this.quick || (props()?.space && !start)) {
-      if (!start) { this.project = null; this.error = "Project unavailable"; return cx.notify(); }
-      this.projects = [start];
-      return this.choose(start, cx);
+    if (props()?.space && !start) {
+      this.project = null;
+      this.error = "Project unavailable";
+      return cx.notify();
     }
     // Every repo among this machine's spaces, the current one first.
     const seen = new Map(start ? [[start.main, start]] : []);
@@ -142,14 +141,10 @@ export default class NewWorktree extends View {
     const yaml = team?.script;
     this.setupScript = [yaml, this.own().setup].filter(Boolean).join("\n") || null;
     // Run by default, skip by default, or ask (no answer yet: Create waits for one).
-    const when = this.own().setupWhen ?? (this.quick ? "ask" : "run");
+    const when = this.own().setupWhen ?? (props()?.folder ? "ask" : "run");
     this.runSetup = when === "skip" ? false : this.on || when === "ask" ? null : when === "run";
     if (this.mode === "new") this.setPick({ kind: "new" });
     cx.notify();
-    if (this.quick) {
-      this.quick = false;
-      if ((!this.setupScript || this.runSetup != null) && this.plan()?.action === "new" && this.generated) return this.go(cx);
-    }
     if (project.gh) {
       const [prs, issues] = await Promise.all([openPRs(project.gh).catch(() => []), openIssues(project.gh).catch(() => [])]);
       if (this.project !== project) return;
@@ -275,7 +270,6 @@ export default class NewWorktree extends View {
 
   setMode(mode, cx, text = "") {
     this.mode = mode;
-    this.quick = false;
     this.at = 0;
     this.menu = null;
     this.text = text;
