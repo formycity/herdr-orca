@@ -19,9 +19,9 @@ function source(text) {
 }
 
 const ACTIONS = [
-  { id: "browse", icon: "folder", title: "Browse folder", hint: "Open a local repository or folder" },
-  { id: "clone", icon: "git-branch", title: "Clone from URL", hint: "Clone a remote Git repository" },
-  { id: "create", icon: "folder-plus", title: "Create new project", hint: "Start from an empty folder" },
+  { id: "browse", icon: "folder", title: "选择文件夹", hint: "打开本地仓库或目录" },
+  { id: "clone", icon: "git-branch", title: "通过地址克隆", hint: "克隆远程 Git 仓库" },
+  { id: "create", icon: "folder-plus", title: "新建项目", hint: "从空目录开始" },
 ];
 
 export default class NewProject extends View {
@@ -37,7 +37,7 @@ export default class NewProject extends View {
     };
     this.url = field("https://github.com/owner/repo, owner/repo, or git@…", (cx) => this.clone(cx));
     this.name = field("my-project", (cx) => this.create(cx));
-    this.location = field("Where projects go, e.g. ~/Projects", (cx) => (this.step === "clone" ? this.clone(cx) : this.create(cx)));
+    this.location = field("项目路径，例如 ~/Projects", (cx) => (this.step === "clone" ? this.clone(cx) : this.create(cx)));
     this.location.set_value(tilde(shared(LOCATION) ?? "~/code"));
   }
 
@@ -172,9 +172,9 @@ export default class NewProject extends View {
 
   locationField(t) {
     return v_flex().gap(6)
-      .child(this.label(t, "Default location"))
+      .child(this.label(t, "默认位置"))
       .child(h_flex().gap(8).child(div().flex_1().min_w(0).child(this.input(t, "np-location", this.location)))
-        .child(this.button(t, "np-choose", "Choose folder", (cx) => this.chooseLocation(cx))));
+        .child(this.button(t, "np-choose", "选择目录", (cx) => this.chooseLocation(cx))));
   }
 
   start(t) {
@@ -191,10 +191,10 @@ export default class NewProject extends View {
         .when(on, (el) => el.child(div().px(6).py(1).rounded(5).bg(t.raised).text_size(11).text_color(t.muted).child("↵")));
     };
     return v_flex().gap(14)
-      .child(this.header(t, "Add a project", "Local folder or Git repository"))
+      .child(this.header(t, "添加项目", "本地目录或 Git 仓库"))
       .child(row(ACTIONS[0], 0))
       .when(Boolean(this.error), el => el.child(div().text_color(t.blocked).child(this.error)))
-      .child(div().text_size(11.5).font_semibold().text_color(t.dim).child("OTHER WAYS TO ADD"))
+      .child(div().text_size(11.5).font_semibold().text_color(t.dim).child("其他方式"))
       .child(v_flex().gap(8).children(ACTIONS.slice(1).map((a, i) => row(a, i + 1))));
   }
 
@@ -205,8 +205,8 @@ export default class NewProject extends View {
       ? (shared("issues.allRepos")?.list ?? []).filter((r) => r.repo.toLowerCase().includes(q) && r.repo.toLowerCase() !== q).slice(0, 4) : [];
     const dest = src.name && this.location.value().trim() ? `${this.location.value().trim().replace(/\/+$/, "")}/${src.name}` : "";
     return v_flex().gap(14)
-      .child(this.header(t, "Clone from URL", "Enter the Git URL and choose where to clone it."))
-      .child(v_flex().gap(6).child(this.label(t, "Git URL")).child(this.input(t, "np-url", this.url))
+      .child(this.header(t, "通过地址克隆", "输入仓库地址并选择本地目录"))
+      .child(v_flex().gap(6).child(this.label(t, "仓库地址")).child(this.input(t, "np-url", this.url))
         .when(repos.length > 0, (el) => el.child(v_flex().p(4).gap(1).rounded(8).border_1().border_color(t.border).bg(t.popover)
           .children(repos.map((r) => h_flex().id(`np-repo-${r.repo}`).h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer()
             .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.url.set_value(r.repo); cx.notify(); })
@@ -216,21 +216,21 @@ export default class NewProject extends View {
       .when(Boolean(dest), (el) => el.child(div().text_size(12).text_color(t.muted).child(`Clones into ${dest}, in a new space.`)))
       .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error)))
       .child(h_flex().justify_end().gap(8)
-        .child(this.button(t, "np-cancel", "Cancel", () => this.close()))
-        .child(this.button(t, "np-clone", this.busy ? "Cloning…" : "Clone", (cx) => this.clone(cx), { solid: true, enabled: !this.busy })));
+        .child(this.button(t, "np-cancel", "取消", () => this.close()))
+        .child(this.button(t, "np-clone", this.busy ? "正在克隆…" : "克隆", (cx) => this.clone(cx), { solid: true, enabled: !this.busy })));
   }
 
   createStep(t) {
     const name = this.name.value().trim(), loc = this.location.value().trim();
     return v_flex().gap(14)
-      .child(this.header(t, "Create new project", "Initialize a Git repository with an empty commit."))
-      .child(v_flex().gap(6).child(this.label(t, "Name")).child(this.input(t, "np-name", this.name)))
+      .child(this.header(t, "新建项目", "初始化 Git 仓库并创建空提交"))
+      .child(v_flex().gap(6).child(this.label(t, "名称")).child(this.input(t, "np-name", this.name)))
       .child(this.locationField(t))
       .when(Boolean(name && loc), (el) => el.child(div().text_size(12).text_color(t.muted).child(`Creates ${loc.replace(/\/+$/, "")}/${name}, in a new space.`)))
       .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error)))
       .child(h_flex().justify_end().gap(8)
-        .child(this.button(t, "np-cancel", "Cancel", () => this.close()))
-        .child(this.button(t, "np-create", this.busy ? "Creating…" : "Create project", (cx) => this.create(cx), { solid: true, enabled: !this.busy })));
+        .child(this.button(t, "np-cancel", "取消", () => this.close()))
+        .child(this.button(t, "np-create", this.busy ? "正在创建…" : "创建项目", (cx) => this.create(cx), { solid: true, enabled: !this.busy })));
   }
 
   render() {

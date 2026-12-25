@@ -1541,7 +1541,7 @@ export class Spaces {
         el.child(div().min_w(0).truncate().tooltip(branch).child(branch)),
       )
       // The repo's main folder, as opposed to a linked worktree.
-      .when(Boolean(g) && !g.linked, (el) => el.child(Badge("primary")))
+      .when(Boolean(g) && !g.linked, (el) => el.child(Badge("主工作区")))
       .child(div().flex_1())
       .when(w.active && g?.ahead > 0, (el) => el.child(Badge(`\u2191${g.ahead}`)))
       .when(w.active && g?.behind > 0, (el) => el.child(Badge(`\u2193${g.behind}`)))
@@ -1928,8 +1928,8 @@ export class Spaces {
           button("repo-fold", folded ? "chevron-right" : "chevron-down", this.foldLabel(kids, agents, folded), (cx) => this.toggleAgents(w, g, cx)),
         ),
       )
-      .when(hovered, el => el.child(button("repo-menu", "ellipsis", "Space options", () => this.menu(w))))
-      .child(button("new-worktree", "plus", "New worktree", () =>
+      .when(hovered, el => el.child(button("repo-menu", "ellipsis", "工作区选项", () => this.menu(w))))
+      .child(button("new-worktree", "plus", "新建工作区", () =>
         openOverlay({ mod: "new-worktree", kind: "dialog", width: 560, height: 780,
           props: { space: w.id, folder: g.root ?? spaceFolder(w, panes()) } })));
   }
@@ -2148,7 +2148,7 @@ export class Spaces {
           .justify_between()
           .text_size(TEXT.label)
           .text_color(t.dim)
-          .when(!collapsed, (el) => el.child("Projects"))
+          .when(!collapsed, (el) => el.child("项目"))
           .child(
             h_flex()
               .gap(2)
@@ -2157,7 +2157,7 @@ export class Spaces {
                 IconButton({
                   id: "space-new",
                   icon: "plus",
-                  label: "Add project",
+                  label: "添加项目",
                   iconSize: 14,
                   muted: true,
                   onClick: () => run("mod.open", { name: "new-project" }),

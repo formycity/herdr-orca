@@ -52,7 +52,8 @@ def snapshot():
     repo = re.fullmatch(r"(?:https://|ssh://git@|git@)github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?", url, re.I)
     default = refs.get(prefix + "HEAD", ("", "", ""))[2].removeprefix(prefix)
     base = default or next((b for b in ("main", "master", "develop") if prefix + b in refs), "main")
-    return dict(branch=branch, head=head, remote=remote, target=target, base=base,
+    gitdir, common = git("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").splitlines()
+    return dict(linked=Path(gitdir) != Path(common), branch=branch, head=head, remote=remote, target=target, base=base,
                 repo=repo[1] if repo and url == push else "", ahead=ahead, behind=behind,
                 tracked=bool(tracking), identity=hashlib.sha256((url+"\n"+push).encode()).hexdigest())
 
@@ -74,7 +75,7 @@ def update(q, s):
         else:
             git("fetch", "--", remote)
         if action == "fetch":
-            return {"status": "Fetched " + remote}
+            return {"status": "已获取 " + remote}
         s = validate(q)
         if not s["tracked"] and (action == "pull" or q.get("tracked")):
             raise RuntimeError("Remote branch not found")
@@ -94,20 +95,23 @@ def update(q, s):
             s["head"] = git("rev-parse", "HEAD")
             s = validate(s)
         if action == "pull" or (s["tracked"] and not s["ahead"]):
-            return {"status": "Up to date"}
+            return {"status": "已是最新"}
     if s["behind"]:
         raise RuntimeError("Pull or sync before pushing.")
     if "\n" in git("remote", "get-url", "--push", "--all", remote):
         raise RuntimeError("Multiple push URLs. Choose one in Git.")
     validate(s)
     git("push", "--set-upstream", "--", remote, f"refs/heads/{s['branch']}:refs/heads/{target}")
-    return {"status": "Pushed " + target}
+    return {"status": "已推送到 " + target}
 
 
 def existing(s):
-    items = json.loads(run("gh", "pr", "list", "--repo", s["repo"], "--state", "open",
-                           "--head", s["target"], "--json", "number,isCrossRepository,baseRefName"))
-    return next((i for i in items if not i["isCrossRepository"]), None)
+    items = json.loads(run("gh", "pr", "list", "--repo", s["repo"], "--state", "all",
+                           "--head", s["target"], "--json", "number,state,headRefOid,isCrossRepository,baseRefName"))
+    same = [item for item in items if not item["isCrossRepository"]]
+    opened = next((item for item in same if item["state"] == "OPEN"), None)
+    return opened or next((item for item in same if item["state"] == "MERGED"
+                           and item["headRefOid"] == s["head"]), None)
 
 
 def generate(revisions, pr=False):
@@ -146,7 +150,7 @@ def handle(q):
     base = q["base"].strip()
     git("check-ref-format", "refs/heads/" + base)
     if base == s["target"]:
-        raise RuntimeError("Select a different base branch.")
+        raise RuntimeError("请选择不同的目标分支")
     ref = f"refs/remotes/{s['remote']}/{base}"
     if action == "description":
         result = generate([ref + "..." + s["head"]], True)

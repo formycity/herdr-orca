@@ -152,7 +152,7 @@ export const diffMethods = {
   FullFileButton() {
     return TextButton({
       id: "diff-full-file",
-      label: "Full file",
+      label: "完整文件",
       active: this.fullFile(),
       onClick: (cx) => {
         this.toggleFullFile();
@@ -190,7 +190,7 @@ export const diffMethods = {
     const rows = conflictRows(text);
     return rows
       ? { rows }
-      : { message: "No conflict markers left. Stage the file to mark it resolved." };
+      : { message: "暂存文件即可标记为已解决" };
   },
 
   showRows(rows, paired) {
@@ -209,7 +209,7 @@ export const diffMethods = {
     this.note = null;
     if (!file || (scope === "staged" && !file.staged) || (scope === "unstaged" && !file.unstaged)) {
       this.rows = [];
-      this.note = "This file has no changes left here.";
+      this.note = "此文件已无变更";
       this.diffLoading = false;
       cx.notify();
       return;
@@ -257,9 +257,9 @@ export const diffMethods = {
   async readFreshFile(path, root, on) {
     const text = await readTextFile(`${root}/${path}`, { on });
     if (text === null)
-      return { lines: ["Cannot preview this file: binary, too large, or unreadable."] };
-    if (text.includes("\0")) return { lines: ["Binary file · no text diff"] };
-    if (!text) return { lines: ["Empty new file"] };
+      return { lines: ["无法预览此文件"] };
+    if (text.includes("\0")) return { lines: ["二进制文件"] };
+    if (!text) return { lines: ["新增空文件"] };
     const all = text.replace(/\n$/, "").split("\n");
     return {
       freshLines: all.length,
@@ -277,7 +277,7 @@ export const diffMethods = {
     const all = result.stdout.replace(/\n$/, "").split("\n");
     const first = all.findIndex((line) => line.startsWith("@@"));
     if (first >= 0) return all.slice(first);
-    return [file.binary ? "Binary file changed" : "No text diff (mode or submodule change)"];
+    return [file.binary ? "二进制文件已变更" : "No text diff (mode or submodule change)"];
   },
 
   showLines(lines) {
@@ -293,18 +293,18 @@ export const diffMethods = {
 
   conflictLabel() {
     const count = this.conflictCount;
-    return count ? `${count} ${count === 1 ? "conflict" : "conflicts"}` : "Conflict";
+    return count ? `${count} ${count === 1 ? "conflict" : "conflicts"}` : "冲突";
   },
 
   // What this diff is, for the row above it.
   head() {
     const file = this.diffFile();
     const parts = (this.path ?? "").split("/");
-    const title = parts.pop() || "No file";
+    const title = parts.pop() || "未选择文件";
     const scopes = {
-      staged: "Staged",
-      unstaged: "Unstaged",
-      committed: "Committed",
+      staged: "已暂存",
+      unstaged: "未暂存",
+      committed: "已提交",
       commit: this.commitRef?.short,
       patch: this.commitRef?.short,
     };
@@ -341,7 +341,7 @@ export const diffMethods = {
     const split = this.diffLayout === "split";
     if (!this.layoutUsesOurHeader()) root.child(this.renderFileRow());
     if (this.error || this.note) root.child(Message(this.error || this.note, true));
-    if (this.diffLoading && !this.rows.length) root.child(Message("Loading diff…"));
+    if (this.diffLoading && !this.rows.length) root.child(Message("正在加载差异…"));
     if (split) root.child(this.renderColumnTitles());
     root.child(this.renderDiffRows(split));
     if (this.truncated) {
@@ -378,7 +378,7 @@ export const diffMethods = {
         div()
           .flex_1()
           .px(12)
-          .child(conflict ? "Yours" : "Before"),
+          .child(conflict ? "当前版本" : "修改前"),
       )
       .child(
         div()
@@ -389,7 +389,7 @@ export const diffMethods = {
           .px(12)
           .border_l(1)
           .border_color(t.border)
-          .child(conflict ? "Incoming" : "After"),
+          .child(conflict ? "传入版本" : "修改后"),
       );
   },
 

@@ -1,9 +1,10 @@
 // Worktree dialog: { space, action: "new" | "open" | "remove" } or
 // { folder, machine } for a repo without a space; optional { branch, tab, argv }.
 
+import { checkCleanup, mergedBranch, deleteMergedBranch } from "./cleanup.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, exec, home, shared, setShared } from "herdr";
+import { run, props, closeOverlay, theme, spaces, panes, exec, home, shared, setShared, window } from "herdr";
 
 // better-sidebar's worktree notes (views/notes.js), by the same key: removing a worktree can take its note.
 const NOTES = "worktree.notes";
@@ -119,7 +120,7 @@ export default class Worktree extends View {
     this.text = props()?.branch ?? "";
     this.list = undefined; // open: the checkouts, once read
     this.at = 0;
-    this.input = InputState.new({ value: this.text, placeholder: this.opening ? "filter worktrees" : "branch name" });
+    this.input = InputState.new({ value: this.text, placeholder: this.opening ? "filter worktrees" : "分支名" });
     this.input.on("change", (_e, cx) => { this.text = this.input.value(); this.error = ""; this.at = 0; cx.notify(); });
     this.input.on("submit", (_e, cx) => this.go(cx));
     this.inputFocused = true;
@@ -134,7 +135,9 @@ export default class Worktree extends View {
     this.repo = undefined; // undefined: looking, null: not in git
     this.dirty = false;
     this.unpushed = [];
-    this.keepNote = false;
+    this.cleanup = props()?.head && props()?.action === "remove" ? props() : null;
+    this.deleteBranch = false;
+    this.keepNote = !!this.cleanup;
     this.handle = cx.focus_handle();
     if (props()?.action === "remove") this.handle.focus();
     cx.spawn(async (cx) => {
@@ -153,11 +156,18 @@ export default class Worktree extends View {
           this.dirty = (await git(repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on)).out !== "";
           this.unpushed = (await submodules(repo.top, this.on)).unpushed;
           this.branch = (await git(repo.top, ["branch", "--show-current"], this.on)).out;
+          if (!this.on && repo.linked) {
+            const head = await git(repo.top, ["rev-parse", "HEAD"]);
+            if (!head.ok) throw new Error(head.err);
+            this.cleanup ??= { head: head.out, branch: this.branch, folder: repo.top, space: props().space };
+            this.keepNote = true;
+            this.deleteBranch = await this.canDeleteBranch(repo);
+          }
         }
         if (repo && this.opening) this.list = await checkouts(repo, this.on);
         this.repo = repo;
         cx.notify();
-        if (props().branch) await this.work(cx);
+        if (props().branch && props().action !== "remove") await this.work(cx);
       } catch (error) { this.repo = null; this.error = String(error); cx.notify(); }
     });
   }
@@ -177,7 +187,7 @@ export default class Worktree extends View {
   }
 
   go(cx) {
-    if (this.busy || !this.repo) return;
+    if (this.busy || !this.repo || this.removed || (props()?.action === "remove" && !this.repo.linked)) return;
     cx.spawn(async (cx) => this.work(cx));
   }
 
@@ -225,15 +235,61 @@ export default class Worktree extends View {
     const s = this.space(), top = this.repo?.top;
     if (!s || !top) return [];
     const inside = (p, dir) => p === dir || p.startsWith(dir + "/");
-    return spaces().filter((x) => x.id !== s.id && (x.machine ?? null) === (s.machine ?? null) && inside((place(x) ?? "").replace(/\\/g, "/"), top));
+    return spaces().filter(x => {
+      if (x.id === s.id || (x.machine ?? null) !== (s.machine ?? null)) return false;
+      const tabs = new Set(x.tabs?.map(t => t.id));
+      return [x.folder, ...panes().filter(p => tabs.has(p.tab)).map(p => p.cwd)]
+        .some(p => p && inside(p.replace(/\\/g, "/"), top));
+    });
+  }
+
+  async canDeleteBranch(repo) {
+    const target = this.cleanup;
+    return mergedBranch(target, args => git(repo.main, args, null), async () => {
+      const remote = await git(repo.top, ["remote", "get-url", "origin"]);
+      const slug = /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(remote.out)?.[1];
+      if (!slug || (target.repo && slug.toLowerCase() !== target.repo.toLowerCase())) return [];
+      const fields = "state,headRefOid,headRefName,isCrossRepository";
+      const args = target.number ? ["view", String(target.number)] : ["list", "--head", target.branch, "--state", "merged"];
+      try {
+        const result = await exec("gh", ["pr", ...args, "-R", slug, "--json", fields], { timeout: 15000 });
+        return result.code === 0 ? [JSON.parse(result.stdout)].flat() : [];
+      } catch { return []; }
+    });
+  }
+
+  async cleanWorkspace(s) {
+    const target = this.cleanup;
+    const top = this.repo.top;
+    const valid = () => this.repo.linked && !this.on && top === target.folder &&
+      spaces().some(w => w.id === target.space && w.folder === s.folder && !w.machine) && !this.sharers().length;
+    if (!valid()) return "工作区已变化，请重新打开删除窗口";
+    const gitAt = args => git(top, args, null);
+    await checkCleanup(target, gitAt);
+    if (!valid()) return "工作区已变化，请重新打开删除窗口";
+    const windows = window()?.platform === "windows";
+    if (windows) run("space.close", { id: s.id, confirmed: true });
+    const main = args => git(this.repo.main, args, null, 600_000);
+    const removed = await main(["worktree", "remove", "--", top]);
+    if (!removed.ok) return removed.err || "无法删除工作区";
+    if (!windows) run("space.close", { id: s.id, confirmed: true });
+    this.removed = true;
+    if (!this.keepNote && this.note()) {
+      const { [noteKey(s)]: _gone, ...rest } = shared(NOTES) ?? {};
+      setShared(NOTES, rest);
+    }
+    if (!this.deleteBranch) return "";
+    return deleteMergedBranch(target, main);
   }
 
   async remove() {
     const s = this.space();
+    if (!s?.id || !this.repo.linked || this.removed) return "工作区不可用";
     if (this.sharers().length) {
       run("space.close", { id: s.id, confirmed: true });
       return "";
     }
+    if (this.cleanup) return this.cleanWorkspace(s);
     const status = await git(this.repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on);
     if (!status.ok) return status.err || "git status failed.";
     // git refuses a worktree with submodules unless forced, because their
@@ -257,7 +313,7 @@ export default class Worktree extends View {
   }
 
   key(e, cx) {
-    if (e.key === "escape") return this.close();
+    if (e.key === "escape" && !this.busy) return this.close();
     if (this.opening) {
       const n = this.shown().length;
       if (e.key === "enter") this.open(this.shown()[this.at]);
@@ -266,7 +322,7 @@ export default class Worktree extends View {
       cx.stop_propagation();
       return cx.notify();
     }
-    if (e.key === "enter" && props()?.action === "remove") return this.go(cx);
+    if (e.key === "enter" && !this.cleanup && props()?.action === "remove") return this.go(cx);
   }
 
   renderOpen(t) {
@@ -340,7 +396,7 @@ export default class Worktree extends View {
     const s = this.space(), r = this.repo, note = this.note();
     const shared = r?.linked ? this.sharers() : [];
     const lose = !shared.length && (this.dirty || this.unpushed.length > 0);
-    const ready = Boolean(r && r.linked) && !this.busy;
+    const ready = Boolean(r && r.linked) && !this.busy && !this.removed && !(this.cleanup && lose);
     const icon = (path, size, color) => svg(path).size(size).flex_none().text_color(color);
     const pill = (text, color) => div().flex_none().h(20).px(8).flex().items_center().rounded(10)
       .bg(color + "22").text_size(11).font_medium().text_color(color).child(text);
@@ -362,26 +418,26 @@ export default class Worktree extends View {
       .when(danger && this.busy, (el) => el.child(div().frames(SPIN, 90)))
       .child(label).child(div().text_size(11).opacity(0.7).child(hint));
     const body = r === undefined
-      ? div().text_size(12.5).text_color(t.muted).child("Checking for unsaved work…")
+      ? div().text_size(12.5).text_color(t.muted).child("检查本地改动…")
       : r === null
         ? div().text_size(12.5).text_color(t.muted).child(`${this.folder ? tilde(this.folder, this.userHome) : "This folder"} is not in a git repository.`)
         : !r.linked
-          ? div().text_size(12.5).text_color(t.muted).child("This is the repository's main checkout, not a worktree, so there is nothing to remove.")
+          ? div().text_size(12.5).text_color(t.muted).child("主工作区不可删除")
           : v_flex().gap(10)
             .child(v_flex().rounded(10).border_1().border_color(t.border).bg(t.background)
-              .child(line("mods/workspace-chrome/folder.svg", "Folder", r.top.split("/").pop(), shared.length ? pill("Kept", t.done) : pill("Deleted", t.blocked), tilde(r.top.slice(0, r.top.lastIndexOf("/") + 1), this.userHome)))
+              .child(line("mods/workspace-chrome/folder.svg", "目录", r.top.split("/").pop(), shared.length ? pill("保留", t.done) : pill("删除", t.blocked), tilde(r.top.slice(0, r.top.lastIndexOf("/") + 1), this.userHome)))
               .child(div().h(1).bg(t.border))
-              .child(line("mods/workspace-chrome/git-branch.svg", "Branch", this.branch || "detached", pill("Kept", t.done)))
+              .child(line("mods/workspace-chrome/git-branch.svg", "分支", this.branch || "detached", this.deleteBranch && !shared.length ? pill("删除", t.blocked) : pill("保留", t.done)))
               // Its note goes with it unless kept: the tag switches.
               .when(Boolean(note) && !shared.length, (el) => el
                 .child(div().h(1).bg(t.border))
-                .child(line("mods/workspace-chrome/file-text.svg", "Note", note.split("\n")[0],
-                  div().id("wt-note-keep").cursor_pointer().tooltip(this.keepNote ? "Click to delete it" : "Click to keep it")
+                .child(line("mods/workspace-chrome/file-text.svg", "备注", note.split("\n")[0],
+                  div().id("wt-note-keep").cursor_pointer().tooltip(this.keepNote ? "点击删除" : "点击保留")
                     .on_click((_e, cx) => { this.keepNote = !this.keepNote; cx.notify(); })
-                    .child(this.keepNote ? pill("Kept", t.done) : pill("Deleted", t.blocked))))))
+                    .child(this.keepNote ? pill("保留", t.done) : pill("删除", t.blocked))))))
             .when(shared.length > 0, (el) => el.child(div().text_size(12.5).text_color(t.muted)
               .child(`${shared.map((x) => x.name).join(", ")} also ${shared.length === 1 ? "uses" : "use"} this worktree, so it stays. Only this space closes.`)))
-            .when(!shared.length && this.dirty, (el) => el.child(warn("Uncommitted changes in this worktree will be lost.")))
+            .when(!shared.length && this.dirty, (el) => el.child(warn(this.cleanup ? "请先提交或移走本地改动" : "未提交的改动将丢失")))
             .when(!shared.length && this.unpushed.length > 0, (el) => el.child(warn(`Submodule ${this.unpushed.join(", ")} has commits that aren't pushed anywhere: they will be lost.`)));
     return v_flex()
       .id("worktree")
@@ -396,15 +452,15 @@ export default class Worktree extends View {
         .child(div().size(40).flex_none().flex().items_center().justify_center().rounded(10).bg(t.blocked + "22")
           .child(icon("mods/my-worktree/trash.svg", 18, t.blocked)))
         .child(v_flex().flex_1().min_w(0).gap(2)
-          .child(div().text_size(15).font_semibold().text_color(t.foreground).child(shared.length ? "Close space" : "Remove worktree"))
+          .child(div().text_size(15).font_semibold().text_color(t.foreground).child(shared.length ? "关闭工作区" : "删除工作区"))
           .child(div().truncate().text_size(12).text_color(t.muted).child([s?.name, r?.name].filter(Boolean).join(" · ")))))
       .child(body)
       .when(Boolean(this.error), (el) => el.child(div().text_size(12.5).text_color(t.blocked).child(this.error)))
       .child(div().flex_1())
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().text_size(11.5).text_color(t.dim).child(r?.linked && !shared.length ? "Its space closes too." : ""))
-        .child(button("wt-cancel", "Cancel", "esc", false, () => this.close()))
-        .when(Boolean(r?.linked), (el) => el.child(button("wt-remove", shared.length ? "Close space" : this.busy ? "Removing…" : lose ? "Remove anyway" : "Remove", "↵", !shared.length, (cx) => this.go(cx), ready))));
+        .child(div().flex_1().text_size(11.5).text_color(t.dim).child(this.cleanup && !shared.length ? (this.deleteBranch ? "同时删除已合并的本地分支" : "保留本地分支") : ""))
+        .child(button("wt-cancel", "取消", "esc", false, () => this.close()))
+        .when(Boolean(r?.linked), (el) => el.child(button("wt-remove", shared.length ? "关闭工作区" : this.busy ? "正在删除…" : !this.cleanup && lose ? "仍然删除" : "删除", this.cleanup ? "" : "↵", !shared.length, (cx) => this.go(cx), ready))));
   }
 
   render(cx) {

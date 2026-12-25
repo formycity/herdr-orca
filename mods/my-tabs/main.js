@@ -296,7 +296,7 @@ export default class Tabs extends View {
     const item = (c, i) => {
       const program = visiblePanes.find(p => p.tab === c.id && p.program?.agent)?.program ?? visiblePanes.find(p => p.tab === c.id)?.program;
       const states = activity.get(c.id) ?? new Set([c.status]);
-      const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
+      const name = /^tb\d+$/.test(c.name) ? program?.name ?? "终端" : c.name;
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
@@ -343,14 +343,14 @@ export default class Tabs extends View {
         const saved = shared("sidebar.width");
         setShared("sidebar.collapsed", false);
         run("layout.resize", { id: "sidebar", px: saved >= 200 ? saved : 268 });
-      }).tooltip(rail ? "Expand sidebar" : "Show sidebar")))
+      }).tooltip(rail ? "展开侧栏" : "显示侧栏")))
       .when(Boolean(mark), el => el.child(mark))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 })))
-      .child(popupButton("automations", "Automations", "automations"))
-      .child(popupButton("better-config", "Mod settings", "settings"))
-      .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-      .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+      .child(popupButton("automations", "自动化", "automations"))
+      .child(popupButton("better-config", "插件设置", "settings"))
+      .when(enabled.includes("files"), el => el.child(panelButton("files", "文件", "mods/files/file.svg")))
+      .when(enabled.includes("changes"), el => el.child(panelButton("changes", "变更", "mods/changes/changes.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/my-tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/my-tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/my-tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

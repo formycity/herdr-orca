@@ -11,10 +11,10 @@ import { ROOT, slug, titleSlug, tilde, git, place, repoOf, branches, openPRs, op
 import { teamScript, hookEnv } from "./hooks.js";
 
 const MODES = [
-  { id: "branch", label: "Branch", icon: "git-branch", hint: "Filter branches, including ones only on origin" },
-  { id: "issue", label: "Issue", icon: "issue", hint: "Filter open issues, or paste #123 or a link" },
-  { id: "pr", label: "PR", icon: "pull-request", hint: "Filter open pull requests, or paste #123 or a link" },
-  { id: "new", label: "New", icon: "plus", hint: "" },
+  { id: "branch", label: "分支", icon: "git-branch", hint: "筛选本地或远程分支" },
+  { id: "issue", label: "议题", icon: "issue", hint: "筛选议题，或粘贴编号、链接" },
+  { id: "pr", label: "PR", icon: "pull-request", hint: "筛选 PR，或粘贴编号、链接" },
+  { id: "new", label: "新建", icon: "plus", hint: "" },
 ];
 const DEFAULTS = {
   issue_branch: "dev/feat/{number}",
@@ -44,8 +44,8 @@ export default class NewWorktree extends View {
     this.agent = localStorage.getItem("agent");
     this.handle = cx.focus_handle();
     this.search = this.field_(cx, "", MODES.find((m) => m.id === this.mode).hint, (v, cx) => this.typed(v, cx));
-    this.branch = this.field_(cx, "", "branch name", value => { if (value !== this.generated) this.generated = null; });
-    this.name = this.field_(cx, "", "Follows the folder name", () => {});
+    this.branch = this.field_(cx, "", "分支名", value => { if (value !== this.generated) this.generated = null; });
+    this.name = this.field_(cx, "", "默认使用目录名", () => {});
     (this.mode === "new" ? this.branch : this.search).focus();
     if (checking()) return;
     cx.spawn(async (cx) => {
@@ -80,7 +80,7 @@ export default class NewWorktree extends View {
     const start = await repoOf(folder || place(this.space), this.on);
     if (props()?.space && !start) {
       this.project = null;
-      this.error = "Project unavailable";
+      this.error = "项目不可用";
       return cx.notify();
     }
     // Every repo among this machine's spaces, the current one first.
@@ -225,7 +225,7 @@ export default class NewWorktree extends View {
 
   issueItem(i) {
     const pr = prFor(this.github?.prs ?? [], i.number, this.template(i));
-    return { kind: "issue", number: i.number, title: i.title, pr, label: i.title, sub: `#${i.number}${pr ? ` · PR #${pr.number} works on it` : ""}`, tag: "Issue", icon: "issue" };
+    return { kind: "issue", number: i.number, title: i.title, pr, label: i.title, sub: `#${i.number}${pr ? ` · PR #${pr.number} works on it` : ""}`, tag: "议题", icon: "issue" };
   }
 
   template(i) {
@@ -284,10 +284,10 @@ export default class NewWorktree extends View {
   plan() {
     const d = this.data, branch = this.branch.value().trim(), pick = this.pick;
     if (!d || !pick || pick.kind === "lookup") return null;
-    if (badBranch(branch)) return { error: branch ? `"${branch}" isn't a valid branch name.` : "Name the branch." };
+    if (badBranch(branch)) return { error: branch ? `"${branch}" isn't a valid branch name.` : "请输入分支名" };
     const open = d.worktrees.find((w) => w.branch === branch);
-    if (open) return { action: "open", path: open.path, note: `Already checked out at ${tilde(open.path, this.home)} · opens it` };
-    if (d.local.some((b) => b.name === branch)) return { action: "local", note: pick.kind === "issue" ? `${branch} already exists · checks it out` : "Local branch · checks it out" };
+    if (open) return { action: "open", path: open.path, note: `打开已有工作区 ${tilde(open.path, this.home)}` };
+    if (d.local.some((b) => b.name === branch)) return { action: "local", note: pick.kind === "issue" ? `${branch} already exists · checks it out` : "检出本地分支" };
     if (d.allRemote.some((b) => b.name === branch)) return { action: "remote", note: `Only on origin · makes a local branch tracking origin/${branch}` };
     if (pick.kind === "pr" && branch === pick.head) return { action: "remote", fetch: true, note: `Fetches ${branch} from origin, then tracks it` };
     // A new branch: from the picked branch or PR when renamed, else from the base.
@@ -295,7 +295,7 @@ export default class NewWorktree extends View {
       : pick.kind === "pr" ? `origin/${pick.head}` : null;
     const folder = tilde(this.dirFor(branch), this.home);
     return { action: "new", from: from ?? this.base, fromBase: !from, fetchFrom: pick.kind === "pr" ? pick.head : null,
-      note: `New branch from ${from ?? this.base} · ${folder}` };
+      note: `基于 ${from ?? this.base} · ${folder}` };
   }
 
   // ── Making or opening the checkout ───────────────────────────────────────
@@ -306,7 +306,7 @@ export default class NewWorktree extends View {
     if (this.done) return;
     const plan = this.plan();
     if (!plan || plan.error || this.busy) return;
-    if (this.setupScript && this.runSetup == null) { this.error = "Choose whether to run the setup script."; return cx.notify(); }
+    if (this.setupScript && this.runSetup == null) { this.error = "请选择是否运行初始化脚本"; return cx.notify(); }
     this.busy = true;
     this.error = "";
     cx.notify();
@@ -502,25 +502,25 @@ export default class NewWorktree extends View {
     const note = plan?.error ?? plan?.note ?? (pick?.kind === "lookup" ? "Looking it up on GitHub…" : "");
     const from = pick?.kind === "issue" && pick.pr && this.branch.value().trim() === pick.pr.headRefName ? `From PR #${pick.pr.number} · ` : "";
     return v_flex().gap(10).p(12).rounded(10).border_1().border_color(t.border).bg(t.background)
-      .child(div().text_size(11).font_medium().text_color(t.dim).child("Details"))
+      .child(div().text_size(11).font_medium().text_color(t.dim).child("详情"))
       .child(v_flex().gap(6)
-        .child(this.label(t, "Branch", this.generated ? "Auto" : ""))
+        .child(this.label(t, "分支", this.generated ? "自动" : ""))
         .child(this.input(t, this.branch, { mono: true }))
         .when(Boolean(note), (el) => el.child(div().text_size(11.5).text_color(plan?.error ? t.blocked : t.dim).child(from + note))))
       .child(v_flex().gap(6)
-        .child(this.label(t, "Workspace name"))
+        .child(this.label(t, "工作区名称"))
         .child(this.input(t, this.name)))
       .child(v_flex().gap(6)
-        .child(this.label(t, "Agent", "[Optional]"))
-        .child(this.select_(t, "nw-agent", this.agentIcon(agent, t), agent?.name ?? "None · just a terminal", "agent"))
+        .child(this.label(t, "智能体", "可选"))
+        .child(this.select_(t, "nw-agent", this.agentIcon(agent, t), agent?.name ?? "仅打开终端", "agent"))
         .when(this.menu === "agent", (el) => el.child(this.options(t, "nw-agents", [
-          ["none", icon("terminal", 14).text_color(t.muted), "None · just a terminal", !agent, (cx) => { this.agent = ""; this.menu = null; cx.notify(); }],
+          ["none", icon("terminal", 14).text_color(t.muted), "仅打开终端", !agent, (cx) => { this.agent = ""; this.menu = null; cx.notify(); }],
           ...this.agents.map((a) => [a.name, this.agentIcon(a, t), a.name, a === agent, (cx) => { this.agent = a.name; this.menu = null; cx.notify(); }]),
         ]))))
       .when(Boolean(this.setupScript), (el) => el.child(v_flex().gap(6)
-        .child(this.label(t, this.on ? "Setup on " + this.on : "Setup script", this.runSetup == null ? "[Choose]" : ""))
+        .child(this.label(t, this.on ? "Setup on " + this.on : "初始化脚本", this.runSetup == null ? "请选择" : ""))
         .child(h_flex().gap(6).items_center()
-          .children([[true, "Run"], [false, "Skip"]].map(([v, text]) => div().id(`nw-setup-${text}`).h(28).px(12).flex().items_center()
+          .children([[true, "运行"], [false, "跳过"]].map(([v, text]) => div().id(`nw-setup-${text}`).h(28).px(12).flex().items_center()
             .rounded(7).text_size(12.5).cursor_pointer().border_1().border_color(this.runSetup === v ? t.accent : t.border)
             .bg(this.runSetup === v ? t.selected : t.background).text_color(this.runSetup === v ? t.foreground : t.muted)
             .hover((st) => st.bg(t.hover)).on_click((_e, cx) => { this.runSetup = v; this.error = ""; cx.notify(); }).child(text)))
@@ -535,20 +535,20 @@ export default class NewWorktree extends View {
     const loading = r === undefined || (r && !this.data);
     const ready = Boolean(plan && !plan.error) && !this.busy;
     const showBase = plan?.action === "new" && plan.fromBase;
-    const empty = loading ? "Reading branches…" : r === null ? "Open this from a space inside a git repository."
+    const empty = loading ? "正在读取分支…" : r === null ? "Open this from a space inside a git repository."
       : (this.mode === "issue" || this.mode === "pr") && !r.gh ? "This repo's origin isn't on GitHub."
-      : (this.mode === "issue" || this.mode === "pr") && !this.github ? "Loading from GitHub…" : "Nothing matches.";
+      : (this.mode === "issue" || this.mode === "pr") && !this.github ? "正在从 GitHub 加载…" : "无匹配项";
     return v_flex().id("new-worktree").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().px(22).pt(18).pb(18).gap(14).bg(t.popover).text_color(t.foreground).text_size(13)
       // Title
       .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child("Create worktree"))
+        .child(div().flex_1().text_size(15).font_semibold().child("创建工作区"))
         .child(div().id("nw-close").size(26).flex().items_center().justify_center().rounded(6).text_color(t.dim).cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child(icon("close", 14))))
       // Project
       .child(v_flex().gap(6)
-        .child(this.label(t, "Project"))
-        .child(this.select_(t, "nw-project", icon("folder", 14).text_color(t.muted), r ? r.name : r === null ? "Not in a git repository" : "Finding repositories…", "project"))
+        .child(this.label(t, "项目"))
+        .child(this.select_(t, "nw-project", icon("folder", 14).text_color(t.muted), r ? r.name : r === null ? "不在 Git 仓库中" : "正在查找仓库…", "project"))
         .when(this.menu === "project", (el) => el.child(this.options(t, "nw-projects", this.projects.map((p) =>
           [p.main, icon("folder", 14).text_color(t.muted), `${p.name}  ${tilde(p.main, this.home)}`, p === r, (cx) => cx.spawn(async (cx) => this.choose(p, cx))])))))
       // Source tabs, the base for a new branch, and fetch
@@ -560,13 +560,13 @@ export default class NewWorktree extends View {
           .child(icon(m.icon, 13)).child(m.label)))
         .child(div().flex_1())
         .when(showBase, (el) => el
-          .child(div().text_size(11).text_color(t.dim).child("Create from"))
+          .child(div().text_size(11).text_color(t.dim).child("基于"))
           .child(h_flex().id("nw-base").h(24).px(8).gap(6).items_center().rounded(6).border_1().border_color(this.menu === "base" ? t.accent : t.border)
             .text_size(12).cursor_pointer().hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
             .on_click((_e, cx) => { this.menu = this.menu === "base" ? null : "base"; cx.notify(); })
             .child(this.base ?? "…").child(icon("chevron-down", 11).text_color(t.dim))))
         .child(div().id("nw-fetch").size(26).flex().items_center().justify_center().rounded(6).text_color(t.dim).cursor_pointer()
-          .tooltip("Fetch from origin").hover((s) => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop)
+          .tooltip("从 origin 获取").hover((s) => s.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop)
           .on_click((_e, cx) => this.fetch(cx))
           .child(this.fetching ? icon("refresh", 13).spin(900) : icon("refresh", 13))))
       .when(this.menu === "base" && showBase && Boolean(this.data), (el) => el.child(this.options(t, "nw-bases",
@@ -589,13 +589,13 @@ export default class NewWorktree extends View {
       .when(Boolean(this.error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))
       // Footer
       .child(h_flex().gap(10).items_center()
-        .child(div().flex_1().text_size(11).text_color(t.dim).child(this.mode === "new" ? "↵ create · esc close" : "↑↓ choose · ↵ create · esc close"))
+        .child(div().flex_1().text_size(11).text_color(t.dim).child(this.mode === "new" ? "↵ 创建 · Esc 取消" : "↑↓ 选择 · ↵ 创建 · Esc 取消"))
         .child(h_flex().id("nw-create").h(34).px(14).gap(8).items_center().rounded(8).text_size(13).font_medium()
           .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim)
           .when(ready, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => this.go(cx)))
           // A big checkout can take minutes: as Herdr's worktree mod, it spins while working.
           .when(this.busy, (el) => el.child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90)))
-          .child(this.busy ? "Working…" : plan?.action === "open" ? "Open worktree" : "Create worktree")
+          .child(this.busy ? "处理中…" : plan?.action === "open" ? "打开工作区" : "创建工作区")
           .child(div().text_size(11).opacity(0.7).child(mac ? "⌘↵" : "Ctrl↵"))));
   }
 }

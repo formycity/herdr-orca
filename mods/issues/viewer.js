@@ -13,7 +13,6 @@ const DETAIL = `${FIELDS},milestone,closedByPullRequestsReferences,reactionGroup
 // repo labels and assignees are kept for LIST_TTL.
 const VIEW_FRESH = 60000;
 const LIST_TTL = 3600000;
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const ISSUE_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)(?:[/?#].*)?$/;
 // GitHub's own state colors, the same in every theme so they read as GitHub's.
 const GITHUB = { open: "#238636", done: "#8957e5", skipped: "#6e7681", link: "#4493f8" };
@@ -26,12 +25,12 @@ const ROLES = { OWNER: "Owner", MEMBER: "Member", COLLABORATOR: "Collaborator", 
 // As GitHub says it: "3h ago" this month, "on Sep 21" before that.
 export function ago(iso) {
   const s = (Date.now() - Date.parse(iso)) / 1000;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)}m ago`;
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  if (s < 86400 * 30) return `${Math.round(s / 86400)}d ago`;
-  const d = new Date(iso), year = d.getFullYear() === new Date().getFullYear() ? "" : `, ${d.getFullYear()}`;
-  return `on ${MONTHS[d.getMonth()]} ${d.getDate()}${year}`;
+  if (s < 60) return "刚刚";
+  if (s < 3600) return `${Math.round(s / 60)} 分钟前`;
+  if (s < 86400) return `${Math.round(s / 3600)} 小时前`;
+  if (s < 86400 * 30) return `${Math.round(s / 86400)} 天前`;
+  const d = new Date(iso);
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
 export function openUrl(url) {
@@ -53,9 +52,9 @@ function linkify(markdown, repo) {
 
 // gh says app/name for apps, the REST API name[bot]; GitHub shows the name with a bot badge.
 const login = (user) => user?.login ?? "ghost";
-const prState = (i) => i.state === "MERGED" ? { label: "Merged", color: COLOR.merged, glyph: "merge" }
-  : i.state === "CLOSED" ? { label: "Closed", color: COLOR.fail, glyph: "pull-closed" }
-  : i.isDraft ? { label: "Draft", color: COLOR.draft, glyph: "draft" } : { label: "Open", color: GITHUB.open, glyph: "pull" };
+const prState = (i) => i.state === "MERGED" ? { label: "已合并", color: COLOR.merged, glyph: "merge" }
+  : i.state === "CLOSED" ? { label: "已关闭", color: COLOR.fail, glyph: "pull-closed" }
+  : i.isDraft ? { label: "草稿", color: COLOR.draft, glyph: "draft" } : { label: "开放中", color: GITHUB.open, glyph: "pull" };
 const shown = (name) => name.replace(/^app\//, "").replace(/\[bot\]$/, "");
 const bot = (name) => /^app\/|\[bot\]$/.test(name);
 
@@ -127,18 +126,19 @@ export function labelChip(l, t) {
 // With data it shows at once; the full item and its timeline load behind it. folder and
 // machine (a checkout of the repo) let Start workspace make a worktree. Links open here, with Back.
 export class Viewer {
-  constructor({ repo, number, on, data, me, pr, folder, machine, tab }, overlay, cx) {
+  constructor({ repo, number, on, data, me, pr, folder, machine, tab, workspace }, overlay, cx) {
     this.repo = repo; this.number = number; this.on = on; this.me = me; this.overlay = overlay;
     this.folder = folder ?? null; this.machine = machine ?? on ?? null;
+    this.workspace = workspace;
     this.history = []; this.cache = {}; this.timelines = {}; this.labels = {}; this.tab = "write";
     this.kinds = {}; this.diffs = {}; this.openFiles = new Set(); this.prTab = "conversation"; this.mergeMethod = "squash";
     if (typeof pr === "boolean") this.kinds[`${repo}#${number}`] = pr;
     if (["checks", "files"].includes(tab)) this.prTab = tab;
     if (data) this.cache[`${repo}#${number}`] = data;
     this.people = {}; this.queue = []; this.picking = null;
-    this.find = InputState.new({ placeholder: "Filter people" });
+    this.find = InputState.new({ placeholder: "筛选人员" });
     this.find.on("change", (_e, cx) => cx.notify());
-    this.reply = TextareaState.new({ placeholder: "Use Markdown to format your comment" });
+    this.reply = TextareaState.new({ placeholder: "使用 Markdown 撰写评论" });
     this.reply.set_auto_grow(4, 14);
     this.reply.on("change", (_e, cx) => { const has = Boolean(this.reply.value().trim()); if (has !== this.replying) { this.replying = has; cx.notify(); } });
     this.reply.on("submit", (e, cx) => { if (e.secondary) this.comment(cx); });
@@ -166,7 +166,7 @@ export class Viewer {
           this.kinds[id] ??= kept.kind; this.cache[id] = kept.issue;
           if (kept.timeline) this.timelines[id] = kept.timeline;
           this.issue = kept.issue; cx.notify();
-          if (!force && age(kept) < VIEW_FRESH) return;
+          if (!force && !this.workspace && (!kept.kind || kept.issue.headRefOid) && age(kept) < VIEW_FRESH) return;
         }
         // A link may point at either: the issues API marks pull requests.
         if (this.kinds[id] === undefined) this.kinds[id] = await gh(["api", `repos/${repo}/issues/${number}`, "--jq", ".pull_request != null"]).catch(() => false);
@@ -177,7 +177,11 @@ export class Viewer {
         ]);
         this.cache[id] = issue;
         if (pages) this.timelines[id] = timeline(pages.flat());
-        if (current()) this.issue = issue;
+        if (current()) {
+          this.issue = issue;
+          if (pr && issue.state === "MERGED" && !issue.isCrossRepository)
+            setShared("issues.merged", { key: repo.toLowerCase() + ":" + issue.headRefName + ":" + issue.headRefOid, number });
+        }
         writeCache(`view:${id}`, { at: Date.now(), kind: pr, issue, timeline: this.timelines[id] ?? null });
       } catch (e) { if (current()) this.error = String(e?.message ?? e); }
       finally { if (current()) { this.loading = false; cx.notify(); } }
@@ -210,9 +214,11 @@ export class Viewer {
   }
 
   merge(cx) {
-    if (!this.confirmMerge) { this.confirmMerge = true; this.mergeMenu = false; return cx.notify(); }
+    if (this.busy || this.loading || !this.issue?.headRefOid || this.issue.state !== "OPEN" || this.issue.isDraft) return;
+    const head = this.issue.headRefOid;
+    if (this.confirmMerge !== head) { this.confirmMerge = head; this.mergeMenu = false; return cx.notify(); }
     this.confirmMerge = false;
-    this.change("Merging", ["merge", `--${this.mergeMethod}`], cx);
+    this.change("正在合并", ["merge", `--${this.mergeMethod}`, "--match-head-commit", head, "--delete-branch=false"], cx);
   }
 
   // Anyone can write an issue, so its links open only when they're web links:
@@ -252,14 +258,14 @@ export class Viewer {
 
   comment(cx) {
     const body = this.reply.value().trim();
-    if (body) this.change("Commenting", ["comment", "--body", body], cx, () => this.cleared());
+    if (body) this.change("正在评论", ["comment", "--body", body], cx, () => this.cleared());
   }
 
   // Closing or reopening takes what's in the comment box along, as on GitHub.
   setState(close, reason, cx) {
     const body = this.reply.value().trim(), args = close ? ["close", ...(reason && !this.isPr() ? ["--reason", reason] : [])] : ["reopen"];
     if (body) args.push("--comment", body);
-    this.change(close ? "Closing" : "Reopening", args, cx, () => this.cleared());
+    this.change(close ? "正在关闭" : "正在重新打开", args, cx, () => this.cleared());
   }
 
   // Shows the change at once; the reload after gh confirms it.
@@ -368,13 +374,13 @@ export class Viewer {
         .child(this.pic(c.login, c.avatar, 20, t, cx))
         .child(div().font_semibold().text_color(t.foreground).child(shown(c.login)))
         .when(bot(c.login), (e) => e.child(this.badge("bot", t)))
-        .child(div().text_color(t.muted).child(c.first ? `opened ${ago(c.at)}` : ago(c.at)))
+        .child(div().text_color(t.muted).child(c.first ? `${ago(c.at)} 创建` : ago(c.at)))
         .child(div().flex_1())
-        .when(!c.first && c.login === author, (e) => e.child(this.badge("Author", t)))
+        .when(!c.first && c.login === author, (e) => e.child(this.badge("作者", t)))
         .when(!c.first && Boolean(ROLES[c.role]), (e) => e.child(this.badge(ROLES[c.role], t))))
       .child(div().px(16).py(14).text_size(14).child(c.body?.trim()
         ? this.markdown(key, c.body, t, cx)
-        : div().text_color(t.muted).italic().child("No description provided.")))
+        : div().text_color(t.muted).italic().child("暂无描述")))
       .when(c.reactions?.length > 0, (e) => e.child(h_flex().px(16).pb(14).gap(6).flex_wrap()
         .children(c.reactions.map((r) => h_flex().h(26).px(8).gap(5).items_center().rounded(13).border_1().border_color(t.border).bg(t.raised)
           .text_size(12).text_color(t.muted).child(div().text_size(14).child(r.emoji)).child(String(r.count))))));
@@ -417,8 +423,8 @@ export class Viewer {
       case "assign":
         parts.push(...(e.who === e.login ? [muted(e.added ? "self-assigned this" : "removed their assignment")] : [muted(e.added ? "assigned" : "unassigned"), strong(shown(e.who))]));
         break;
-      case "closed": parts.push(muted(`closed this as ${e.reason === "not_planned" ? "not planned" : "completed"}`)); break;
-      case "reopened": parts.push(muted("reopened this")); break;
+      case "closed": parts.push(muted(`${e.reason === "not_planned" ? "标为不计划处理" : "关闭了此项"}`)); break;
+      case "reopened": parts.push(muted("重新打开了此项")); break;
       case "renamed": parts.push(muted("changed the title"), div().line_through().child(e.from ?? ""), strong(e.to ?? "")); break;
       case "milestone": parts.push(muted(e.added ? "added this to the" : "removed this from the"), strong(e.title ?? ""), muted("milestone")); break;
       case "mention": parts.push(muted("mentioned this")); break;
@@ -461,26 +467,26 @@ export class Viewer {
       .when(this.tab !== id, (e) => e.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
       .on_click((_e, cx) => { this.tab = id; cx.notify(); }).child(label);
     return v_flex().flex_none().gap(10)
-      .child(div().text_size(16).font_semibold().child("Add a comment"))
+      .child(div().text_size(16).font_semibold().child("添加评论"))
       .child(v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden()
         .child(h_flex().px(8).pt(8).gap(4).items_end().bg(t.raised).border_b(1).border_color(t.border)
-          .child(tab("write", "Write")).child(tab("preview", "Preview")))
+          .child(tab("write", "撰写")).child(tab("preview", "预览")))
         .child(this.tab === "write"
           ? div().id("issue-reply").px(12).py(10).bg(t.background).cursor_text().child(Textarea.new(this.reply).w_full().text_size(14).text_color(t.foreground))
           : div().px(16).py(14).min_h(110).bg(t.background).text_size(14).child(text
             ? TextView.markdown("issue-preview", linkify(this.reply.value(), this.repo)).on_link_click((url, cx) => this.link(url, cx))
-            : div().text_color(t.muted).child("Nothing to preview")))
+            : div().text_color(t.muted).child("暂无预览")))
         .child(h_flex().px(12).py(10).gap(8).items_center().bg(t.background).border_t(1).border_color(t.border)
-          .child(div().flex_1().text_size(12).text_color(t.muted).child("Markdown is supported · Ctrl+Enter comments"))
+          .child(div().flex_1().text_size(12).text_color(t.muted).child("Ctrl+Enter 发送评论"))
           .when(pr && i.state !== "MERGED", (e) => e.child(open
-            ? this.button("pr-close", text ? "Close with comment" : "Close pull request", t, (_e, cx) => this.setState(true, null, cx), { enabled: !busy, glyph: "pull-closed", tint: COLOR.fail })
-            : this.button("pr-reopen", text ? "Reopen with comment" : "Reopen pull request", t, (_e, cx) => this.setState(false, null, cx), { enabled: !busy, glyph: "pull", tint: GITHUB.open })))
+            ? this.button("pr-close", text ? "评论并关闭" : "关闭 PR", t, (_e, cx) => this.setState(true, null, cx), { enabled: !busy, glyph: "pull-closed", tint: COLOR.fail })
+            : this.button("pr-reopen", text ? "评论并重新打开" : "重新打开 PR", t, (_e, cx) => this.setState(false, null, cx), { enabled: !busy, glyph: "pull", tint: GITHUB.open })))
           .when(!pr, (e) => e.child(open
             ? h_flex().gap(0)
-              .child(this.button("issue-close-done", text ? "Close with comment" : "Close issue", t, (_e, cx) => this.setState(true, "completed", cx), { enabled: !busy, glyph: "done", tint: GITHUB.done }))
+              .child(this.button("issue-close-done", text ? "评论并关闭" : "关闭议题", t, (_e, cx) => this.setState(true, "completed", cx), { enabled: !busy, glyph: "done", tint: GITHUB.done }))
               .child(this.button("issue-close-more", "▾", t, (_e, cx) => { this.closeMenu = !this.closeMenu; cx.notify(); }, { enabled: !busy }))
-            : this.button("issue-reopen", text ? "Reopen with comment" : "Reopen issue", t, (_e, cx) => this.setState(false, null, cx), { enabled: !busy, glyph: "issue", tint: GITHUB.open })))
-          .child(this.button("issue-comment", "Comment", t, (_e, cx) => this.comment(cx), { primary: true, enabled: text && !busy })))
+            : this.button("issue-reopen", text ? "评论并重新打开" : "重新打开议题", t, (_e, cx) => this.setState(false, null, cx), { enabled: !busy, glyph: "issue", tint: GITHUB.open })))
+          .child(this.button("issue-comment", "评论", t, (_e, cx) => this.comment(cx), { primary: true, enabled: text && !busy })))
         .when(!pr && open && Boolean(this.closeMenu), (e) => e.child(v_flex().px(8).py(6).border_t(1).border_color(t.border).bg(t.raised)
           .children([["done", "Close as completed", "Done, closed, fixed, resolved", "completed", GITHUB.done], ["skipped", "Close as not planned", "Won't fix, can't repro, stale", "not planned", GITHUB.skipped]]
             .map(([glyph, title, note, reason, tint]) => h_flex().id(`issue-close-${reason}`).px(8).py(6).gap(10).items_start().rounded(6).cursor_pointer()
@@ -503,14 +509,23 @@ export class Viewer {
   prCard(i, t) {
     const busy = Boolean(this.busy), s = prState(i), label = MERGE[this.mergeMethod];
     const box = v_flex().flex_none().my(10).p(12).gap(10).rounded(8).border_1().border_color(t.border)
-      .child(h_flex().gap(8).items_center().child(this.glyph("pull", 16, t.muted)).child(div().flex_1().text_size(14).font_semibold().child("Pull request"))
+      .child(h_flex().gap(8).items_center().child(this.glyph("pull", 16, t.muted)).child(div().flex_1().text_size(14).font_semibold().child("拉取请求"))
         .child(div().h(22).px(8).flex().items_center().rounded(11).border_1().border_color(s.color).text_size(12).text_color(s.color).child(s.label)));
-    if (i.state === "MERGED") return box.child(div().text_size(12).text_color(t.muted).child("This pull request was merged."));
-    if (i.state === "CLOSED") return box.child(this.wide("pr-card-reopen", "Reopen pull request", t, (_e, cx) => this.setState(false, null, cx), { enabled: !busy, glyph: "pull" }));
-    if (i.isDraft) box.child(this.wide("pr-ready", "Ready for review", t, (_e, cx) => this.change("Marking ready", ["ready"], cx), { enabled: !busy }));
-    const can = !busy && !i.isDraft;
-    box.child(this.confirmMerge
-      ? h_flex().gap(6).child(this.button("pr-merge-confirm", `Confirm: ${label.toLowerCase()}`, t, (_e, cx) => this.merge(cx), { primary: true, enabled: !busy }).flex_1())
+    if (i.state === "MERGED") {
+      const w = this.workspace;
+      if (w && w.pr === this.id() && !i.isCrossRepository && i.headRefOid === w.head && i.headRefName === w.branch) {
+        box.child(this.wide("pr-cleanup", "删除工作区…", t, () => {
+          closeOverlay(this.overlay);
+          openOverlay({ mod: "my-worktree", kind: "dialog", width: 480, height: 400, props: { ...w, merged: true } });
+        }, { enabled: !busy && !this.loading }));
+      }
+      return box;
+    }
+    if (i.state === "CLOSED") return box.child(this.wide("pr-card-reopen", "重新打开 PR", t, (_e, cx) => this.setState(false, null, cx), { enabled: !busy, glyph: "pull" }));
+    if (i.isDraft) box.child(this.wide("pr-ready", "准备好评审", t, (_e, cx) => this.change("正在标记为可评审", ["ready"], cx), { enabled: !busy }));
+    const can = !busy && !this.loading && !!i.headRefOid && !i.isDraft && i.mergeStateStatus !== "DIRTY";
+    box.child(this.confirmMerge && this.confirmMerge === i.headRefOid
+      ? h_flex().gap(6).child(this.button("pr-merge-confirm", `确认${label}`, t, (_e, cx) => this.merge(cx), { primary: true, enabled: can }).flex_1())
         .child(this.button("pr-merge-cancel", "", t, (_e, cx) => { this.confirmMerge = false; cx.notify(); }, { glyph: "close" }))
       : h_flex().gap(4).child(this.button("pr-merge", label, t, (_e, cx) => this.merge(cx), { primary: true, enabled: can, glyph: "merge" }).flex_1())
         .child(this.button("pr-merge-more", "", t, (_e, cx) => { this.mergeMenu = !this.mergeMenu; cx.notify(); }, { primary: true, enabled: can, glyph: "down" })));
@@ -518,18 +533,18 @@ export class Viewer {
       .items_center().rounded(6).cursor_pointer().text_size(13).hover((st) => st.bg(t.hover))
       .on_click((_e, cx) => { this.mergeMethod = m; this.mergeMenu = false; cx.notify(); })
       .child(div().w(14).text_color(GITHUB.link).child(m === this.mergeMethod ? "✓" : "")).child(l))));
-    const why = { DIRTY: "Has conflicts with the base branch.", BLOCKED: "Merging is blocked: reviews or checks are required.",
-      BEHIND: "Behind the base branch.", UNSTABLE: "Some checks are failing." }[i.mergeStateStatus];
+    const why = { DIRTY: "与目标分支存在冲突", BLOCKED: "需先完成评审或检查",
+      BEHIND: "落后于目标分支", UNSTABLE: "部分检查未通过" }[i.mergeStateStatus];
     if (why) box.child(div().text_size(12).text_color(t.muted).child(why));
-    return box.child(this.wide("pr-card-close", "Close pull request", t, (_e, cx) => this.setState(true, null, cx), { enabled: !busy, glyph: "pull-closed", tint: COLOR.fail }));
+    return box.child(this.wide("pr-card-close", "关闭 PR", t, (_e, cx) => this.setState(true, null, cx), { enabled: !busy, glyph: "pull-closed", tint: COLOR.fail }));
   }
 
   reviewers(i, t, cx) {
     const people = new Map();
     for (const r of i.reviewRequests ?? []) people.set(r.login ?? r.name ?? r.slug ?? "team", "REQUESTED");
     for (const r of i.latestReviews ?? []) people.set(login(r.author), r.state);
-    if (!people.size) return div().text_size(12).text_color(t.muted).child("No reviewers requested.");
-    const look = { APPROVED: ["Approved", COLOR.pass], CHANGES_REQUESTED: ["Changes requested", COLOR.fail], REQUESTED: ["Pending", COLOR.pending] };
+    if (!people.size) return div().text_size(12).text_color(t.muted).child("暂无评审人");
+    const look = { APPROVED: ["已批准", COLOR.pass], CHANGES_REQUESTED: ["请求修改", COLOR.fail], REQUESTED: ["等待中", COLOR.pending] };
     return v_flex().gap(8).children([...people].map(([name, state]) => {
       const [label, color] = look[state] ?? [String(state).toLowerCase().replace(/_/g, " "), t.muted];
       return h_flex().gap(8).items_center().text_size(13).child(this.pic(name, null, 20, t, cx))
@@ -544,8 +559,8 @@ export class Viewer {
       .on_click((_e, cx) => { this.prTab = id; cx.notify(); })
       .child(this.glyph(glyph, 16, this.prTab === id ? t.foreground : t.muted)).child(label)
       .when(Boolean(count), (e) => e.child(this.badge(String(count), t)));
-    return h_flex().items_end().child(tab("conversation", "chat", "Conversation"))
-      .child(tab("checks", "checks", "Checks", checks(i).length)).child(tab("files", "file", "Files changed", i.changedFiles));
+    return h_flex().items_end().child(tab("conversation", "chat", "讨论"))
+      .child(tab("checks", "checks", "检查", checks(i).length)).child(tab("files", "file", "文件变更", i.changedFiles));
   }
 
   sidebar(i, t, cx) {
@@ -559,14 +574,14 @@ export class Viewer {
     const prs = i.closedByPullRequestsReferences ?? [], issues = pr ? linkedIssues(i, this.repo) : [];
     return v_flex().id("issue-sidebar").w(264).flex_none().min_h(0).overflow_y_scrollbar().pl(8).pr(24).pt(6)
       .when(pr, (e) => e.child(this.prCard(i, t)))
-      .child(this.section("Assignees", t, this.picking === "assignees" ? this.picker("assignees", i, t, cx) : i.assignees.length
+      .child(this.section("负责人", t, this.picking === "assignees" ? this.picker("assignees", i, t, cx) : i.assignees.length
         ? v_flex().gap(8).children(i.assignees.map((a) => h_flex().gap(8).items_center().text_size(13).font_semibold().child(this.pic(a.login, null, 20, t, cx)).child(a.login)))
-        : h_flex().gap(4).child(none("No one")).when(Boolean(this.me), (e) => e.child(none("·")).child(action("issue-assign", "Assign yourself", (_e, cx) => this.change("Assigning", ["edit", "--add-assignee", "@me"], cx)))),
-        action("issue-assignees-edit", this.picking === "assignees" ? "Done" : "Edit", (_e, cx) => this.editPeople("assignees", cx))))
-      .when(pr, (e) => e.child(this.section("Reviewers", t, this.picking === "reviewers" ? this.picker("reviewers", i, t, cx) : this.reviewers(i, t, cx),
-        action("pr-reviewers-edit", this.picking === "reviewers" ? "Done" : "Edit", (_e, cx) => this.editPeople("reviewers", cx)))))
-      .child(this.section("Labels", t, this.editing
-        ? (!all ? none("Loading labels…") : v_flex().gap(1).children(all.map((l) => {
+        : h_flex().gap(4).child(none("暂无")).when(Boolean(this.me), (e) => e.child(none("·")).child(action("issue-assign", "指派给我", (_e, cx) => this.change("正在指派", ["edit", "--add-assignee", "@me"], cx)))),
+        action("issue-assignees-edit", this.picking === "assignees" ? "完成" : "编辑", (_e, cx) => this.editPeople("assignees", cx))))
+      .when(pr, (e) => e.child(this.section("评审人", t, this.picking === "reviewers" ? this.picker("reviewers", i, t, cx) : this.reviewers(i, t, cx),
+        action("pr-reviewers-edit", this.picking === "reviewers" ? "完成" : "编辑", (_e, cx) => this.editPeople("reviewers", cx)))))
+      .child(this.section("标签", t, this.editing
+        ? (!all ? none("加载标签…") : v_flex().gap(1).children(all.map((l) => {
           const on = i.labels.some((x) => x.name === l.name);
           return h_flex().id(`label-${l.name}`).px(6).py(5).gap(8).items_start().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => this.toggleLabel(l, cx))
@@ -575,40 +590,40 @@ export class Viewer {
             .child(v_flex().flex_1().min_w(0).child(div().text_size(13).font_semibold().child(l.name))
               .when(Boolean(l.description), (e) => e.child(div().text_size(12).text_color(t.muted).truncate().child(l.description))));
         })))
-        : i.labels.length ? h_flex().gap(4).flex_wrap().children(i.labels.map((l) => labelChip(l, t))) : none("No labels"),
-        action("issue-labels-edit", this.editing ? "Done" : "Edit", (_e, cx) => this.editLabels(cx))))
-      .child(this.section("Milestone", t, i.milestone?.title
+        : i.labels.length ? h_flex().gap(4).flex_wrap().children(i.labels.map((l) => labelChip(l, t))) : none("暂无标签"),
+        action("issue-labels-edit", this.editing ? "完成" : "编辑", (_e, cx) => this.editLabels(cx))))
+      .child(this.section("里程碑", t, i.milestone?.title
         ? h_flex().gap(6).items_center().text_size(13).font_semibold().child(this.glyph("milestone", 14, t.muted)).child(i.milestone.title)
-        : none("No milestone")))
-      .when(pr, (e) => e.child(this.section("Checks", t, none(checkSummary(checks(i)) || "No checks reported yet"),
-        action("pr-checks-open", "View", (_e, cx) => { this.prTab = "checks"; cx.notify(); }))))
-      .when(pr, (e) => e.child(this.section("Linked issues", t, issues.length
+        : none("暂无里程碑")))
+      .when(pr, (e) => e.child(this.section("检查", t, none(checkSummary(checks(i)) || "暂无检查结果"),
+        action("pr-checks-open", "查看", (_e, cx) => { this.prTab = "checks"; cx.notify(); }))))
+      .when(pr, (e) => e.child(this.section("关联议题", t, issues.length
         ? v_flex().gap(8).children(issues.map((l) => h_flex().id(`pr-issue-${l.repo}-${l.number}`).gap(8).items_center().cursor_pointer().text_size(13)
           .on_click((_e, cx) => this.go(l.repo, l.number, cx))
           .child(this.glyph("issue", 14, GITHUB.open))
           .child(div().font_semibold().hover((s) => s.text_color(GITHUB.link)).child(`${l.repo === this.repo ? "" : l.repo}#${l.number}`))))
-        : none("No linked issues"))))
-      .when(!pr, (e) => e.child(this.section("Development", t, prs.length
+        : none("暂无关联议题"))))
+      .when(!pr, (e) => e.child(this.section("开发", t, prs.length
         ? v_flex().gap(8).children(prs.map((p) => h_flex().id(`issue-pr-${p.number}`).gap(8).items_start().cursor_pointer().text_size(13)
           .on_click((_e, cx) => this.link(p.url, cx))
           .child(div().pt(1).child(this.glyph("pull", 14, GITHUB.done)))
           .child(v_flex().child(div().font_semibold().hover((s) => s.text_color(GITHUB.link)).child(`#${p.number}`))
             .child(div().text_size(12).text_color(t.muted).child(`${p.repository?.owner?.login}/${p.repository?.name}`)))))
-        : none("No branches or pull requests"))))
-      .child(this.section("Participants", t, h_flex().gap(4).flex_wrap().children([...people].slice(0, 18).map(([name, url]) => this.pic(name, url, 24, t, cx)))));
+        : none("暂无分支或 PR"))))
+      .child(this.section("参与者", t, h_flex().gap(4).flex_wrap().children([...people].slice(0, 18).map(([name, url]) => this.pic(name, url, 24, t, cx)))));
   }
 
   render(cx) {
     const t = theme(), i = this.issue;
     const bar = h_flex().h(32).gap(8).items_center()
-      .when(this.history.length > 0, (e) => e.child(this.button("issue-back", "Back", t, (_e, cx) => this.back(cx), { glyph: "back" })))
-      .child(div().text_size(13).text_color(t.muted).child(i?.url.includes("/pull/") ? `${this.repo} · pull request` : this.repo))
+      .when(this.history.length > 0, (e) => e.child(this.button("issue-back", "返回", t, (_e, cx) => this.back(cx), { glyph: "back" })))
+      .child(div().text_size(13).text_color(t.muted).child(i?.url.includes("/pull/") ? `${this.repo} · 拉取请求` : this.repo))
       .child(div().flex_1().min_w(0).text_size(12).text_color(t.ansi1).truncate().child(i && this.error ? this.error : ""))
       .when(this.loading || Boolean(this.busy), (e) => e.child(h_flex().gap(6).items_center().text_size(12).text_color(t.muted)
-        .child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(this.busy ?? "Refreshing")))
-      .when(Boolean(i) && !this.loading && !this.busy, (e) => e.child(this.button("issue-refresh", "Refresh", t, (_e, cx) => { this.load(cx, true); cx.notify(); }, { glyph: "refresh" })))
-      .when(Boolean(i), (e) => e.child(this.button("issue-copy", "Copy", t, () => copyMenu({ repo: this.repo, number: i.number, title: i.title, url: i.url }, below(this.press)), { glyph: "copy" })))
-      .when(Boolean(i), (e) => e.child(this.button("issue-github", "Open on GitHub", t, () => openUrl(i.url), { glyph: "external" })))
+        .child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(this.busy ?? "刷新中")))
+      .when(Boolean(i) && !this.loading && !this.busy, (e) => e.child(this.button("issue-refresh", "刷新", t, (_e, cx) => { this.load(cx, true); cx.notify(); }, { glyph: "refresh" })))
+      .when(Boolean(i), (e) => e.child(this.button("issue-copy", "复制", t, () => copyMenu({ repo: this.repo, number: i.number, title: i.title, url: i.url }, below(this.press)), { glyph: "copy" })))
+      .when(Boolean(i), (e) => e.child(this.button("issue-github", "在 GitHub 打开", t, () => openUrl(i.url), { glyph: "external" })))
       .child(this.button("issue-close", "", t, () => closeOverlay(this.overlay), { glyph: "close" }));
     if (!i) return v_flex().id("issue").size_full().bg(t.background).text_color(t.foreground).text_size(14).px(32).pt(16).gap(20)
       .child(bar)
@@ -616,8 +631,8 @@ export class Viewer {
 
     const pr = this.isPr(), talk = !pr || this.prTab === "conversation";
     const [state, color, glyph] = pr ? [prState(i).label, prState(i).color, prState(i).glyph]
-      : i.state === "OPEN" ? ["Open", GITHUB.open, "issue"]
-      : i.stateReason === "NOT_PLANNED" ? ["Closed", GITHUB.skipped, "skipped"] : ["Closed", GITHUB.done, "done"];
+      : i.state === "OPEN" ? ["开放中", GITHUB.open, "issue"]
+      : i.stateReason === "NOT_PLANNED" ? ["已关闭", GITHUB.skipped, "skipped"] : ["已关闭", GITHUB.done, "done"];
     const space = spaceFor(i, pr), branch = (name) => div().px(6).py(1).rounded(5).bg(t.raised).font_family(settings().font_family).text_size(12).text_color(t.foreground).child(name ?? "");
     return v_flex().id("issue").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(14)
       .on_size_change((size, cx) => { if (size.width !== this.width) { this.width = size.width; cx.notify(); } })
@@ -627,14 +642,14 @@ export class Viewer {
           // Word by word, so the title wraps like text with the number after its last word.
           .child(h_flex().flex_1().min_w(0).flex_wrap().gap_x(8).text_size(30).children(i.title.split(/\s+/).filter(Boolean).map((w) => div().child(w)))
             .child(div().text_color(t.muted).child(`#${i.number}`)))
-          .when(Boolean(space || this.folder), (e) => e.child(div().pt(4).child(this.button("issue-workspace", space ? "Open workspace" : "Start workspace", t,
+          .when(Boolean(space || this.folder), (e) => e.child(div().pt(4).child(this.button("issue-workspace", space ? "打开工作区" : "创建工作区", t,
             (_e, cx) => this.workspace(cx), { glyph: "arrow" })))))
         .child(h_flex().gap(8).items_center().flex_wrap()
           .child(h_flex().h(32).px(12).gap(6).items_center().rounded(16).bg(color).text_color("#ffffff").text_size(14).font_semibold()
             .child(this.glyph(glyph, 16, "#ffffff")).child(state))
           .when(pr, (e) => e.child(div().text_size(14).font_semibold().child(shown(login(i.author))))
             .child(h_flex().gap(6).items_center().text_size(13).text_color(t.muted).child(branch(i.baseRefName)).child("←").child(branch(i.headRefName)))
-            .child(div().text_size(13).text_color(t.muted).child(`· updated ${ago(i.updatedAt)}`)))
+            .child(div().text_size(13).text_color(t.muted).child(`· ${ago(i.updatedAt)}更新`)))
           .children((i.closedByPullRequestsReferences ?? []).map((p) => h_flex().id(`issue-pill-${p.number}`).h(32).px(12).gap(6).items_center().rounded(16)
             .border_1().border_color(t.border).text_size(13).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => this.link(p.url, cx)).child(this.glyph("pull", 14, GITHUB.done)).child(`#${p.number}`))))

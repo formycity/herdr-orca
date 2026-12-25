@@ -24,7 +24,7 @@ function standFor(prs) {
 }
 export const prPlaceKey = (machine, folder) => JSON.stringify([machine ?? null, folder]);
 const PR_FIELDS =
-  "id,number,title,url,state,isDraft,headRefName,headRepository,updatedAt,statusCheckRollup,body,closingIssuesReferences";
+  "id,number,title,url,state,isDraft,headRefName,headRefOid,headRepository,updatedAt,statusCheckRollup,body,closingIssuesReferences";
 const CLOSES = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+([\w.-]+\/[\w.-]+)?#(\d+)/i;
 // issue-12-title, feat/393, 393-fix: a number that starts a branch path segment.
 const BRANCH_NUMBER = /(?:^|\/)(?:issue-|gh-)?(\d+)(?=$|[-_/])/;
@@ -82,14 +82,17 @@ export class PRStatusObserver {
   }
 
   publishOpenPRs() {
-    const open = {};
+    const open = {}, merged = {};
     for (const { prs } of this.entries.values()) {
       for (const pr of prs ?? []) {
-        if (pr.state === "OPEN" && pr.headRepository?.nameWithOwner?.toLowerCase() === pr.repository.toLowerCase())
-          open[pr.repository.toLowerCase() + ":" + pr.headRefName] = pr.number;
+        if (!pr.repository || pr.headRepository?.nameWithOwner?.toLowerCase() !== pr.repository.toLowerCase()) continue;
+        const key = pr.repository.toLowerCase() + ":" + pr.headRefName;
+        if (pr.state === "OPEN") open[key] = pr.number;
+        if (pr.state === "MERGED" && pr.headRefOid) merged[key + ":" + pr.headRefOid] = pr.number;
       }
     }
     setShared("better-sidebar.open-prs", open);
+    setShared("better-sidebar.merged-prs", merged);
   }
 
   async save() {

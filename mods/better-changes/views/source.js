@@ -1,13 +1,13 @@
 import { syncAction, primaryAction, actionLabel } from "../git/actions.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, TextareaState } from "gpui-base";
-import { exec, appHome, theme, openOverlay, shared, setShared } from "herdr";
-import { python } from "../portable.js";
+import { spaces, exec, appHome, theme, openOverlay, shared, setShared } from "herdr";
+import { pathKey, python } from "../portable.js";
 import { TextButton, TextBox, Message, Icon, SplitButton, Menu, MenuOption, MenuDivider } from "./ui.js";
 
 const progress = {
-  fetch: "Fetching…", push: "Pushing…", pull: "Pulling…", sync: "Syncing…",
-  lookup: "Checking PR…", create: "Creating PR…", message: "Generating…", description: "Generating…",
+  fetch: "正在获取…", push: "正在推送…", pull: "正在拉取…", sync: "正在同步…",
+  lookup: "正在检查 PR…", create: "正在创建 PR…", message: "正在生成…", description: "正在生成…",
 };
 
 async function request(root, data) {
@@ -28,7 +28,7 @@ function field(label, rows, value = "") {
 
 const row = () => h_flex().items_center().gap(4);
 const stretch = () => div().flex_1().min_w(0).truncate();
-const labels = { push: "Push", pull: "Pull", sync: "Sync", fetch: "Fetch" };
+const labels = { push: "推送", pull: "拉取", sync: "同步", fetch: "获取" };
 
 export const sourceMethods = {
   clearSource() {
@@ -51,6 +51,7 @@ export const sourceMethods = {
         this.note = null;
       }
       if (last?.head !== s.head) {
+        if (this.pr?.state === "MERGED") this.pr = null;
         this.merge = null;
         this.feedback = null;
       }
@@ -130,28 +131,52 @@ export const sourceMethods = {
   startPR(s) {
     this.prIntent = false;
     this.scope = "all";
-    this.prForm = { base: field("Base branch", 1, s.base), title: field("Title", 1),
-                    body: field("Description", 8), draft: false };
+    this.prForm = { base: field("目标分支", 1, s.base), title: field("标题", 1),
+                    body: field("描述", 8), draft: false };
   },
 
   renderIntent() {
     return row().text_size(12).text_color(theme().foreground)
-      .child(stretch().child("Prepare PR"))
+      .child(stretch().child("准备创建 PR"))
       .when(!!this.total && !!this.review?.total, el => el.child(TextButton({
-        id: "committed-only", label: "Committed only", onClick: cx => {
+        id: "committed-only", label: "仅使用已提交内容", onClick: cx => {
           if (!this.busy && this.isCurrent(this.context)) { this.startPR(this.sourceState); cx.notify(); }
         },
       })))
-      .child(TextButton({ id: "cancel-intent", label: "Cancel", onClick: cx => {
+      .child(TextButton({ id: "cancel-intent", label: "取消", onClick: cx => {
         this.prIntent = false;
         this.scope = "all";
         cx.notify();
       }}));
   },
 
+  workspaceTarget() {
+    const s = this.sourceState;
+    const space = spaces().find(w => w.active);
+    if (!s?.linked || !space || space.machine || pathKey(space.folder) !== pathKey(this.root)) return null;
+    return { space: space.id, folder: this.root, action: "remove", head: s.head, branch: s.branch,
+      repo: s.repo, number: this.prNumber(), merged: !!this.mergedNumber(), pr: s.repo + "#" + this.prNumber() };
+  },
+
+  deleteWorkspace() {
+    const target = this.workspaceTarget();
+    if (target && !this.busy && this.isCurrent(this.context))
+      openOverlay({ mod: "my-worktree", kind: "dialog", width: 480, height: 400, props: target });
+  },
+
+  mergedNumber() {
+    const s = this.sourceState;
+    if (!s?.repo) return null;
+    const key = s.repo.toLowerCase() + ":" + s.target + ":" + s.head;
+    const event = shared("issues.merged");
+    if (event?.key === key) return event.number;
+    if (this.pr?.state === "MERGED" && this.pr.headRefOid === s.head) return this.pr.number;
+    return shared("better-sidebar.merged-prs")?.[key];
+  },
+
   openPR() {
     openOverlay({ mod: "issues", kind: "dialog", width: 0.86, height: 0.9, props: { issue: {
-      repo: this.sourceState.repo, number: this.pr.number, on: null, pr: true, folder: this.root, machine: null,
+      workspace: this.workspaceTarget(), repo: this.sourceState.repo, number: this.pr.number, on: null, pr: true, folder: this.root, machine: null,
     } } });
   },
 
@@ -164,7 +189,7 @@ export const sourceMethods = {
 
   prNumber() {
     const s = this.sourceState;
-    return this.pr?.number || shared("better-sidebar.open-prs")?.[s.repo.toLowerCase() + ":" + s.target];
+    return this.mergedNumber() || this.pr?.number || shared("better-sidebar.open-prs")?.[s.repo.toLowerCase() + ":" + s.target];
   },
 
   renderBranch() {
@@ -177,20 +202,20 @@ export const sourceMethods = {
     if (s.ahead || s.behind)
       branch.child(div().text_color(t.dim).child("↑" + s.ahead + " ↓" + s.behind));
     if (s.repo && s.head)
-      branch.child(this.sourceButton("lookup", number ? "PR #" + number : "Create PR"));
+      branch.child(this.sourceButton("lookup", this.mergedNumber() ? "已合并 #" + number : number ? "PR #" + number : "创建 PR"));
     const box = v_flex().px(12).py(7).gap(3).text_size(13).text_color(t.foreground).child(branch);
     if (s.remote) {
       const target = s.remote + "/" + base;
       box.child(row().text_size(11).text_color(t.dim)
         .child(stretch().tooltip(target).child("↳  " + target))
-        .child(this.sourceButton("fetch", "Fetch")));
+        .child(this.sourceButton("fetch", "获取")));
     }
     return box;
   },
 
   remoteOptions() {
     const s = this.sourceState;
-    if (!s?.remote || this.busy) return [];
+    if (!s || this.busy) return [];
     const option = (action, icon, label) => MenuOption({
       id: "remote-" + action, icon, label, onClick: cx => {
         this.commitMenuOpen = false;
@@ -199,19 +224,23 @@ export const sourceMethods = {
       },
     });
     const items = [MenuDivider()];
-    if (s.repo && s.head) items.push(option("lookup", "branch", this.prNumber() ? "View PR" : "Create PR"));
-    if (s.head) {
-      if (!s.behind) items.push(option("push", "push", "Push"));
-      if (s.tracked) items.push(option("pull", "pull", "Pull"));
-      items.push(option("sync", "sync", "Sync"));
+    if (s.repo && s.head) items.push(option("lookup", "branch", this.prNumber() ? "查看 PR" : "创建 PR"));
+    if (s.remote && s.head) {
+      if (!s.behind) items.push(option("push", "push", "推送"));
+      if (s.tracked) items.push(option("pull", "pull", "拉取"));
+      items.push(option("sync", "sync", "同步"));
     }
-    items.push(option("fetch", "refresh", "Fetch"));
-    return items;
+    if (s.remote) items.push(option("fetch", "refresh", "获取"));
+    if (this.workspaceTarget()) items.push(MenuDivider(), MenuOption({
+      id: "delete-workspace", label: "删除工作区…", icon: "trash",
+      onClick: cx => { this.commitMenuOpen = false; this.deleteWorkspace(); cx.notify(); },
+    }));
+    return items.length > 1 ? items : [];
   },
 
   renderFileTools(count) {
     const t = theme();
-    const scopes = { all: "All changes", local: "Uncommitted", branch: "Committed" };
+    const scopes = { all: "所有更改", local: "未提交", branch: "已提交" };
     const menu = Menu({
       id: "change-scope", open: !!this.scopeOpen, focus: this.scopeFocus, anchor: "top_left",
       onOpenChange: (open, cx) => { this.scopeOpen = open; cx.notify(); },
@@ -222,7 +251,7 @@ export const sourceMethods = {
       })),
     });
     return v_flex().px(10).py(6).gap(6).text_size(12).text_color(t.foreground)
-      .child(row().child(menu).child(stretch().text_size(11).text_color(t.dim).child(count + (count === 1 ? " file" : " files")))
+      .child(row().child(menu).child(stretch().text_size(11).text_color(t.dim).child(count + " 个文件"))
         .child(TextButton({ id: "filter-files", icon: "search", label: "", active: !!this.filterOpen, onClick: cx => {
           this.filterOpen = !this.filterOpen;
           if (this.filterOpen) this.fileFilter.focus();
@@ -236,17 +265,24 @@ export const sourceMethods = {
 
   renderStatus() {
     if (this.merge) return row()
-      .child(stretch().child("Diverged"))
-      .child(this.sourceButton("sync", "Merge & Push"))
-      .child(TextButton({ id: "cancel-merge", label: "Cancel", onClick: cx => { this.merge = null; cx.notify(); } }));
+      .child(stretch().child("分支已分叉"))
+      .child(this.sourceButton("sync", "合并并推送"))
+      .child(TextButton({ id: "cancel-merge", label: "取消", onClick: cx => { this.merge = null; cx.notify(); } }));
     return Message(this.note || progress[this.operation] || this.feedback || "", !!this.note);
   },
 
   sourcePrimary(menu) {
     const s = this.sourceState;
+    if (s && this.mergedNumber() && !this.total && this.commitMode !== "amend" && !this.merge) {
+      const remove = !!this.workspaceTarget();
+      return SplitButton({ id: "commit", menu, icon: remove ? "trash" : "branch",
+        label: remove ? "删除工作区…" : "查看已合并 PR #" + this.mergedNumber(),
+        primary: false, enabled: !this.busy,
+        onClick: cx => remove ? this.deleteWorkspace() : this.sourceAction("lookup", cx) });
+    }
     const action = primaryAction(this);
     if (!action) return null;
-    const label = actionLabel(action, s) || (this.prNumber() ? "View PR #" + this.prNumber() : "Create PR");
+    const label = actionLabel(action, s) || (this.prNumber() ? "查看 PR #" + this.prNumber() : "创建 PR");
     const icons = { stage: "plus", lookup: "branch", publish: "push" };
     return SplitButton({ id: "commit", icon: icons[action] || action,
       label: progress[this.operation] || label, enabled: !this.busy && (!this.loading || action === "lookup"),
@@ -261,22 +297,22 @@ export const sourceMethods = {
     const valid = !!f.title.value().trim() && !!f.base.value().trim() && f.base.value().trim() !== s.target;
     const panel = v_flex().id("pr-form").flex_1().min_h(0).overflow_y_scrollbar()
       .gap(10).p(10).text_size(12).text_color(t.foreground)
-      .child(row().child(TextButton({ id: "back-pr", icon: "chevron-left", label: "Changes", onClick: cx => {
+      .child(row().child(TextButton({ id: "back-pr", icon: "chevron-left", label: "变更", onClick: cx => {
         if (!this.busy) { this.prForm = this.note = this.merge = null; cx.notify(); }
-      }})).child(stretch()).child("New pull request"))
+      }})).child(stretch()).child("新建 PR"))
       .child(div().truncate().text_color(t.dim).tooltip(s.repo).child(s.repo))
       .child(row().child(Icon("branch")).child(stretch().tooltip(s.target).child(s.target)))
-      .child("Base branch")
-      .child(TextBox({ id: "pr-base", label: "Base branch", state: f.base, height: 38 }))
-      .child(TextBox({ id: "pr-title", label: "Title", state: f.title, height: 48 }))
-      .child(TextBox({ id: "pr-body", label: "Description", state: f.body, height: 180 }))
-      .child(row().child(TextButton({ id: "draft-pr", label: f.draft ? "✓ Draft" : "Draft", active: f.draft,
+      .child("目标分支")
+      .child(TextBox({ id: "pr-base", label: "目标分支", state: f.base, height: 38 }))
+      .child(TextBox({ id: "pr-title", label: "标题", state: f.title, height: 48 }))
+      .child(TextBox({ id: "pr-body", label: "描述", state: f.body, height: 180 }))
+      .child(row().child(TextButton({ id: "draft-pr", label: f.draft ? "✓ 草稿" : "草稿", active: f.draft,
         onClick: cx => { if (!this.busy) { f.draft = !f.draft; cx.notify(); } } }))
-        .child(stretch()).child(this.sourceButton("description", "✦ Generate with AI", !!f.base.value().trim())));
+        .child(stretch()).child(this.sourceButton("description", "✦ AI 生成", !!f.base.value().trim())));
     if (this.note || this.feedback || this.merge || this.busy) panel.child(this.renderStatus());
     if (this.merge) return panel;
     return panel.child(SplitButton({ id: "submit-pr", icon: action === "publish" ? "push" : action || "branch",
-      label: actionLabel(action, s) || (f.draft ? "Create Draft PR" : "Create PR"),
+      label: actionLabel(action, s) || (f.draft ? "创建草稿 PR" : "创建 PR"),
       enabled: !this.busy && !this.loading && (!!action || valid),
       onClick: cx => this.sourceAction(action || "create", cx), menu: null }));
   },

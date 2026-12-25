@@ -18,11 +18,11 @@ export function primaryAction(view) {
 
 export function actionLabel(action, s) {
   switch (action) {
-    case "publish": return "Publish Branch";
-    case "stage": return "Stage Files";
-    case "push": return "Push ↑" + s.ahead;
-    case "pull": return "Pull ↓" + s.behind;
-    case "sync": return "Sync ↑" + s.ahead + " ↓" + s.behind;
+    case "publish": return "发布分支";
+    case "stage": return "暂存文件";
+    case "push": return "推送 ↑" + s.ahead;
+    case "pull": return "拉取 ↓" + s.behind;
+    case "sync": return "同步 ↑" + s.ahead + " ↓" + s.behind;
     default: return null;
   }
 }

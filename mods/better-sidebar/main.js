@@ -68,8 +68,8 @@ export default class BetterSidebar extends View {
       .when(Boolean(badge), el => el.child(h_flex().px(5).rounded(5).bg(t.blocked + "26").text_color(t.blocked).text_size(10).child(String(badge))));
     return root
       .child(h_flex().id("sidebar-tabs").flex_none().h(38).opacity(fade).px(3 + 5 * spacing).gap(4).items_center().border_b(1).border_color(t.border)
-        .child(tabButton("tab-workspaces", "Workspaces", stored === "workspaces", () => this.setTab("workspaces")))
-        .child(tabButton("tab-agents", "Agents", stored === "agents", () => this.setTab("agents"), blocked)))
+        .child(tabButton("tab-workspaces", "工作区", stored === "workspaces", () => this.setTab("workspaces")))
+        .child(tabButton("tab-agents", "智能体", stored === "agents", () => this.setTab("agents"), blocked)))
       .when(loose.length > 0, el => el.child(
         h_flex().id("unassigned-toggle").opacity(fade).h(28).flex_none().px(10).gap(6).items_center()
           .text_size(12).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover))

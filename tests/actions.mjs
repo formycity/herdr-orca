@@ -14,7 +14,7 @@ state.ahead = 2;
 assert.equal(primaryAction(view), "push");
 state.behind = 3;
 assert.equal(primaryAction(view), "sync");
-assert.equal(actionLabel("sync", state), "Sync ↑2 ↓3");
+assert.equal(actionLabel("sync", state), "同步 ↑2 ↓3");
 state.ahead = 0;
 assert.equal(primaryAction(view), "pull");
 state.behind = 0;

@@ -404,7 +404,7 @@ export default class UsageLimits extends View {
     const label = div().id("ul-remaining").flex_none().px(4).py(2).rounded(4).text_color(t.dim)
       .hover((s) => s.bg(t.hover))
       .on_hover((on, cx) => this.hover(on, cx))
-      .child(prefs.showRemaining ? "Remaining" : "Used");
+      .child(prefs.showRemaining ? "剩余" : "已用");
     const showBars = prefs.showBars && compactBarWidth(bar, numbersWidth, true) <= this.width - 70;
     const metrics = h_flex().id("ul-metrics").gap(14).items_center().flex_none();
     if (numbers.length) {

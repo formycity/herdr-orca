@@ -46,15 +46,15 @@ function deleteAction(id) {
   setShared(KEY, { ...s, list: s.list.filter(x => x.id !== id) });
 }
 
-// The bar's control: "▶ Dev | ▾", or "Add action" before there is one. Outlined, not filled: a fill would read as an active tab.
+// The bar's control: "▶ Dev | ▾", or "添加操作" before there is one. Outlined, not filled: a fill would read as an active tab.
 function control(view, t, stop) {
   // A narrow bar's layout sets it (Herdr T3's bar-measure): the icon alone, the name left to the hover label. Unset, the full control.
   const s = state(), main = primary(s), compact = shared("bar.compact");
   const box = (id) => h_flex().id(id).h(24).flex_none().items_center().rounded(6).border(1).border_color(t.border).text_size(12).on_mouse_down("left", stop);
-  if (!main) return tip(view.hot, t, "action-add", "Add action", box("action-add").px(8).gap(8).text_color(lit(view, "action-add")).hover(st => st.bg(t.hover)).on_hover(glow(view, "action-add"))
+  if (!main) return tip(view.hot, t, "action-add", "添加操作", box("action-add").px(8).gap(8).text_color(lit(view, "action-add")).hover(st => st.bg(t.hover)).on_hover(glow(view, "action-add"))
     // The dialog covers it, before the pointer can report leaving it.
-    .role("button").accessibility_label("Add action").on_click((_e, cx) => { view.hot = null; editor(null); cx.notify(); })
-    .child(icon("play").size(14)).when(!compact, el => el.child("Add action")), { below: true });
+    .role("button").accessibility_label("添加操作").on_click((_e, cx) => { view.hot = null; editor(null); cx.notify(); })
+    .child(icon("play").size(14)).when(!compact, el => el.child("添加操作")), { below: true });
   return box("actions").text_color(t.dim)
     // 22, the outline's inside: a hover card's wrapper has no height for h_full to fill.
     .child(tip(view.hot, t, "action-run", `Run ${main.name}`, h_flex().id("action-run").h(22).px(8).gap(8).items_center().rounded_l(6).text_color(lit(view, "action-run")).hover(st => st.bg(t.hover)).on_hover(glow(view, "action-run"))
@@ -104,7 +104,7 @@ function menu(view) {
           .on_click((_e, cx) => { cx.stop_propagation(); done(); editor(a.id); })
           .child(svg("mods/workspace-chrome/settings.svg").size(14)), { below: true })))))
     .child(div().h(1).mx(6).my(4).flex_none().bg(t.border))
-    .child(row("action-new", list.length, svg("mods/workspace-chrome/plus.svg").size(14).text_color(t.muted), "Add action"));
+    .child(row("action-new", list.length, svg("mods/workspace-chrome/plus.svg").size(14).text_color(t.muted), "添加操作"));
 }
 
 // The editor dialog: this copy's own inputs, made once in init.
@@ -152,7 +152,7 @@ function editorView(view) {
   };
   return v_flex().id("action-editor").size_full().p(18).gap(14).bg(t.popover).text_size(13)
     .child(h_flex().items_center()
-      .child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child(view.action ? "Edit action" : "Add action"))
+      .child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child(view.action ? "编辑操作" : "添加操作"))
       .child(div().text_size(11).text_color(t.dim).child("Esc")))
     .children(view.inputs.map(field))
     .child(h_flex().gap(16)
@@ -171,8 +171,8 @@ function editorView(view) {
           } });
         }).child("Delete")))
       .child(div().flex_1())
-      .child(button("action-cancel", "Cancel", false, done))
-      .child(button("action-save", "Save", true, () => saveEditor(view))));
+      .child(button("action-cancel", "取消", false, done))
+      .child(button("action-save", "保存", true, () => saveEditor(view))));
 }
 
 export default class Actions extends View {

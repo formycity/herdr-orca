@@ -4,10 +4,10 @@ import { v_flex, h_flex } from "gpui-base";
 import { exec, settings } from "herdr";
 
 export const PR_DETAIL = "number,title,body,author,state,isDraft,labels,assignees,milestone,createdAt,updatedAt,comments,url,"
-  + "baseRefName,headRefName,reviewRequests,latestReviews,statusCheckRollup,closingIssuesReferences,additions,deletions,"
+  + "baseRefName,headRefName,headRefOid,isCrossRepository,reviewRequests,latestReviews,statusCheckRollup,closingIssuesReferences,additions,deletions,"
   + "changedFiles,files,mergeStateStatus,reactionGroups";
 export const COLOR = { pass: "#3fb950", fail: "#f85149", pending: "#d29922", merged: "#a371f7", draft: "#6e7681" };
-export const MERGE = { squash: "Squash and merge", merge: "Create a merge commit", rebase: "Rebase and merge" };
+export const MERGE = { squash: "压缩合并", merge: "创建合并提交", rebase: "变基合并" };
 const DIFF_LINES = 400;
 
 // Check runs and commit statuses, as one list.
@@ -94,7 +94,7 @@ export function filesTab(v, i, t) {
 export function checksTab(v, i, t) {
   const list = checks(i);
   if (!list.length) return v_flex().h(140).items_center().justify_center().gap(8).rounded(6).border_1().border_color(t.border)
-    .child(v.glyph("pending", 20, t.muted)).child(div().text_size(13).text_color(t.muted).child("No checks reported yet"));
+    .child(v.glyph("pending", 20, t.muted)).child(div().text_size(13).text_color(t.muted).child("暂无检查结果"));
   return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden()
     .child(h_flex().h(40).px(14).items_center().bg(t.raised).border_b(1).border_color(t.border).text_size(13).font_semibold().child(checkSummary(list)))
     .children(list.map((c, n) => h_flex().id(`pr-check-${n}`).min_h(44).px(14).py(6).gap(10).items_center().border_b(1).border_color(t.border)

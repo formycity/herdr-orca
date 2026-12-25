@@ -122,7 +122,7 @@ export const gitMethods = {
     if (top.code !== 0) {
       this.root = null;
       this.files = [];
-      this.error = "Not a Git repository";
+      this.error = "当前目录不属于 Git 仓库";
       return;
     }
 
@@ -259,7 +259,7 @@ export const gitMethods = {
         this.reload = Date.now();
         setShared("better-changes.reload", { root, on: on ?? null, at: this.reload });
       } catch (error) {
-        this.note = `${action === "stage" ? "Stage" : "Unstage"} failed: ${error.message}`;
+        this.note = `${action === "stage" ? "暂存" : "取消暂存"}失败： ${error.message}`;
       } finally {
         this.busy = false;
         this.refresh(cx);
@@ -440,7 +440,7 @@ export const gitMethods = {
         }
       } catch (error) {
         if (this.isCurrent(context))
-          this.note = `${amend ? "Amend" : "Commit"} failed: ${error.message}`;
+          this.note = `${amend ? "修改提交" : "提交"}失败： ${error.message}`;
       } finally {
         this.busy = false;
         this.operation = null;

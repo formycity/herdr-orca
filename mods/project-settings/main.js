@@ -10,7 +10,7 @@ import { teamScript, HOOK_VARS } from "./hooks.js";
 
 const GROUPS = "better-sidebar.groups";
 const COLORS = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
-const ICONS = [["auto", "Automatic"], ["emoji", "Emoji"], ["letter", "Letter"]];
+const ICONS = [["auto", "自动"], ["emoji", "Emoji"], ["letter", "字母"]];
 // new-worktree's built-in prompts (keep in step with its DEFAULTS).
 const PROMPTS = {
   issue_prompt: 'Work on GitHub issue #{number} in {repo}: "{title}". Read it first with: gh issue view {number} -R {repo} --comments',
@@ -30,7 +30,7 @@ export default class ProjectSettings extends View {
     this.agents = [];
     const field = (placeholder) => { const s = InputState.new({ placeholder }); s.on("change", (_e, cx) => cx.notify()); return s; };
     this.f = {
-      name: field("Follows the folder name"), emoji: field("🚀"), base: field("The repo's default branch"),
+      name: field("默认使用目录名"), emoji: field("🚀"), base: field("仓库默认分支"),
       location: field("~/.herdr/worktrees/<project>"), issue_branch: field("dev/feat/{number}"),
     };
     // The setup script: several lines, run as one shell script.
@@ -147,7 +147,7 @@ export default class ProjectSettings extends View {
       const folder = g.groups?.find((x) => x.id === g.projects[groupKey]);
       setShared("better-sidebar.forget-project", { key: groupKey, ...(folder ? { home: folder.home ?? null } : {}), nonce: Date.now() });
     }
-    notify({ title: `Removed ${this.f.name.value().trim() || this.project.name}`, body: "Its files and worktrees are still on disk.", timeout: 4000 });
+    notify({ title: `Removed ${this.f.name.value().trim() || this.project.name}`, body: "已保留文件和工作树", timeout: 4000 });
     this.close();
   }
 
@@ -200,12 +200,12 @@ export default class ProjectSettings extends View {
       .child(div().w(16).h(16).rounded(8).bg(on ? t.accent_foreground : t.muted));
     const hasScript = Boolean(this.f.setup.value().trim() || this.yamlSetup);
     return v_flex()
-      .child(this.section(t, "WORKTREE HOOKS"))
-      .child(div().text_size(12).text_color(t.dim).child("Scripts that run when a worktree is created. The project machine stores the setup script. Team scripts come from herdr.yaml or orca.yaml."))
+      .child(this.section(t, "初始化"))
+      .child(div().text_size(12).text_color(t.dim).child("团队脚本来自 herdr.yaml 或 orca.yaml"))
       .child(card()
-        .child(v_flex().gap(3).child(div().text_size(14).font_semibold().child("Setup script"))
-          .child(div().text_size(12.5).text_color(t.muted).child("Runs after a new worktree is created: install deps, copy env files, run migrations.")))
-        .child(div().text_size(11.5).text_color(t.dim).child("Available environment variables (hover for details):"))
+        .child(v_flex().gap(3).child(div().text_size(14).font_semibold().child("初始化脚本"))
+          .child(div().text_size(12.5).text_color(t.muted).child("创建工作区后执行")))
+        .child(div().text_size(11.5).text_color(t.dim).child("可用环境变量"))
         .child(h_flex().gap(6).flex_wrap().children(HOOK_VARS.map(([name, about]) => div().id(`ps-var-${name}`).px(8).py(3).rounded(6)
           .border_1().border_color(t.border).bg(t.raised).text_size(11.5).font_family("JetBrains Mono").text_color(t.muted).tooltip(about).child(`$${name}`))))
         .when(Boolean(this.yamlSetup), (el) => el.child(v_flex().gap(4)
@@ -214,16 +214,16 @@ export default class ProjectSettings extends View {
         .child(div().id("ps-setup").p(10).rounded(8).border_1().border_color(t.input).bg(t.popover).cursor_text()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .child(Textarea.new(this.f.setup).w_full().text_size(12.5).font_family("JetBrains Mono").text_color(t.foreground)))
-        .child(div().text_size(11.5).text_color(t.dim).child("Runs as a single shell script. Saved on the project machine. Orca's ORCA_* names work too.")))
+        .child(div().text_size(11.5).text_color(t.dim).child("支持 ORCA_* 环境变量")))
       .child(card().opacity(hasScript ? 1 : 0.55)
         .child(h_flex().gap(12).items_center()
-          .child(v_flex().flex_1().gap(3).child(div().text_size(14).font_semibold().child("When to run"))
-            .child(div().text_size(12.5).text_color(t.muted).child("Default when a new worktree is created.")))
-          .child(this.pills(t, "ps-when", [["ask", "Ask every time"], ...(this.machine ? [] : [["run", "Run by default"]]), ["skip", "Skip by default"]], this.when, (v) => { this.when = v; this.policyEdited = true; })))
+          .child(v_flex().flex_1().gap(3).child(div().text_size(14).font_semibold().child("运行时机"))
+            .child(div().text_size(12.5).text_color(t.muted).child("创建工作区时")))
+          .child(this.pills(t, "ps-when", [["ask", "每次询问"], ...(this.machine ? [] : [["run", "默认运行"]]), ["skip", "默认跳过"]], this.when, (v) => { this.when = v; this.policyEdited = true; })))
         .child(div().h(1).bg(t.border))
         .child(h_flex().gap(12).items_center()
-          .child(v_flex().flex_1().gap(3).child(div().text_size(13.5).child("Wait for setup to complete before starting agent"))
-            .child(div().text_size(12).text_color(t.dim).child(this.wait ? "Setup runs first, then the agent, in one terminal." : "The agent starts at once; setup runs in a split below it.")))
+          .child(v_flex().flex_1().gap(3).child(div().text_size(13.5).child("等待初始化完成后启动智能体"))
+            .child(div().text_size(12).text_color(t.dim).child(this.wait ? "在同一终端依次执行" : "智能体立即启动，初始化脚本在下方运行")))
           .child(toggle(this.wait, () => { this.wait = !this.wait; }))));
   }
 
@@ -236,13 +236,13 @@ export default class ProjectSettings extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(Textarea.new(this.f[k]).w_full().text_size(12.5).text_color(t.foreground)));
     return v_flex().mt(8).p(14).gap(12).rounded(10).border_1().border_color(t.border).bg(t.background)
-      .child(box("issue_prompt", "Claude prompt for an issue", "Pasted into Claude (not sent) when a worktree starts from an issue."))
-      .child(box("pr_prompt", "Claude prompt for a pull request", "Pasted into Claude (not sent) when a worktree starts from a PR."))
+      .child(box("issue_prompt", "议题提示词", "从议题创建工作区时粘贴到 Claude"))
+      .child(box("pr_prompt", "PR 提示词", "从 PR 创建工作区时粘贴到 Claude"))
       .child(h_flex().gap(6).flex_wrap().items_center()
-        .child(div().text_size(11.5).text_color(t.dim).child("Filled in:"))
+        .child(div().text_size(11.5).text_color(t.dim).child("可用变量"))
         .children(["{number}", "{title}", "{repo}", "{branch}"].map((p) => div().px(8).py(3).rounded(6).border_1().border_color(t.border)
           .bg(t.raised).text_size(11.5).font_family("JetBrains Mono").text_color(t.muted).child(p))))
-      .child(div().text_size(11.5).text_color(t.dim).child("Blank uses Create worktree's Mod setting, else the wording shown."));
+      .child(div().text_size(11.5).text_color(t.dim).child("留空使用默认提示词"));
   }
 
   removal(t) {
@@ -252,61 +252,61 @@ export default class ProjectSettings extends View {
       .border_1().border_color(t.blocked).bg(filled ? t.blocked : t.background).text_color(filled ? "#ffffff" : t.blocked).cursor_pointer()
       .hover((s) => s.opacity(0.88)).on_click((_e, cx) => onClick(cx)).child(text);
     return v_flex()
-      .child(this.section(t, "REMOVE"))
-      .child(this.row(t, "Remove project", "Takes it out of Herdr. Files, worktrees and branches stay on disk.",
+      .child(this.section(t, "移除"))
+      .child(this.row(t, "移除项目", "保留本地文件、工作树和分支",
         h_flex().justify_end().child(this.confirming ? div()
           : danger("ps-remove", "Remove project…", (cx) => { this.confirming = true; cx.notify(); }, false))))
       .when(this.confirming, (el) => el.child(v_flex().mt(10).p(12).gap(10).rounded(9).border_1().border_color(t.blocked + "88").bg(t.blocked + "14")
-        .child(div().text_size(13).text_color(t.foreground).child(members === null ? "Finding this project's spaces…"
-          : members.length ? `Closes ${members.length} space${members.length === 1 ? "" : "s"}: ${members.map((sp) => sp.name).join(", ")}.`
-          : "No spaces are open for it; its settings and group are forgotten."))
+        .child(div().text_size(13).text_color(t.foreground).child(members === null ? "正在查找项目工作区…"
+          : members.length ? `将关闭 ${members.length} 个工作区，${members.map((sp) => sp.name).join(", ")}.`
+          : "移除项目设置和分组"))
         .when(live.length > 0, (e) => e.child(div().text_size(12.5).text_color(t.blocked)
-          .child(`Agents are still working in ${live.map((sp) => sp.name).join(", ")}: closing stops them.`)))
+          .child(`将停止 ${live.map((sp) => sp.name).join("、")} 中的智能体`)))
         .child(h_flex().gap(8).justify_end()
-          .child(this.button(t, "ps-remove-cancel", "Keep it", (cx) => { this.confirming = false; cx.notify(); }))
-          .when(members !== null, (e) => e.child(danger("ps-remove-confirm", "Remove project", (cx) => this.save(cx, true), true))))));
+          .child(this.button(t, "ps-remove-cancel", "取消", (cx) => { this.confirming = false; cx.notify(); }))
+          .when(members !== null, (e) => e.child(danger("ps-remove-confirm", "移除项目", (cx) => this.save(cx, true), true))))));
   }
 
   render() {
     const t = theme(), p = this.project;
-    const body = p === undefined ? div().text_color(t.muted).child(this.loadError ?? "Reading the project…")
-      : p === null ? div().text_color(t.muted).child("This space isn't in a Git repository, so it has no project settings.")
+    const body = p === undefined ? div().text_color(t.muted).child(this.loadError ?? "正在读取项目…")
+      : p === null ? div().text_color(t.muted).child("当前目录不属于 Git 仓库")
       : v_flex()
         .child(this.preview(t))
         .when(Boolean(this.old), el => el.child(this.row(t, "Old settings on this screen", "Review the paths and script before saving to " + this.machine,
           this.button(t, "ps-import", "Load old settings", cx => { this.fill(this.old); this.old = null; cx.notify(); }))))
-        .child(this.section(t, "IDENTITY"))
-        .child(this.row(t, "Display name", "Shown in the sidebar", this.input(t, "ps-name", this.f.name)))
-        .child(this.row(t, "Project icon", "Automatic: picked image, GitHub avatar or repo logo", v_flex().gap(8)
+        .child(this.section(t, "外观"))
+        .child(this.row(t, "显示名称", "在侧栏显示", this.input(t, "ps-name", this.f.name)))
+        .child(this.row(t, "项目图标", "自动使用所选图片、GitHub 头像或仓库标志", v_flex().gap(8)
           .child(this.pills(t, "ps-icon", ICONS, this.icon, (v) => { this.icon = v; }))
           .when(this.icon === "emoji", (el) => el.child(this.input(t, "ps-emoji", this.f.emoji, 90)))
           .when(this.icon !== "auto", (el) => el.child(h_flex().gap(6).children(Object.entries(COLORS).map(([k, hex]) =>
             div().id(`ps-color-${k}`).size(22).rounded(11).cursor_pointer().bg(hex).border_2().border_color(k === this.color ? t.foreground : t.popover)
               .on_click((_e, cx) => { this.color = k; cx.notify(); })))))))
-        .child(this.section(t, "WORKTREES"))
-        .child(this.row(t, "Default worktree base", "New branches start from it", this.input(t, "ps-base", this.f.base)))
-        .child(this.row(t, "Worktree location", "Folder new worktrees go in", h_flex().gap(8)
+        .child(this.section(t, "工作区"))
+        .child(this.row(t, "默认基线分支", "新分支起点", this.input(t, "ps-base", this.f.base)))
+        .child(this.row(t, "工作区位置", "新工作区的存放目录", h_flex().gap(8)
           .child(div().flex_1().min_w(0).child(this.input(t, "ps-location", this.f.location)))
-          .when(!this.machine, el => el.child(this.button(t, "ps-pick", "Choose…", (cx) => cx.spawn(async (cx) => {
-            const dir = await pickFolder({ prompt: "Where this project's worktrees go" }).catch(() => null);
+          .when(!this.machine, el => el.child(this.button(t, "ps-pick", "选择…", (cx) => cx.spawn(async (cx) => {
+            const dir = await pickFolder({ prompt: "选择工作区目录" }).catch(() => null);
             if (dir) this.f.location.set_value(this.tilde(portablePath(dir)));
             cx.notify();
           }))))))
-        .child(this.row(t, "Issue branch name", "{number} and {slug} are filled in", this.input(t, "ps-issue", this.f.issue_branch)))
+        .child(this.row(t, "议题分支名", "可使用 {number} 和 {slug}", this.input(t, "ps-issue", this.f.issue_branch)))
         .child(this.hooks(t))
-        .child(this.section(t, "NEW WORKTREES START WITH"))
-        .child(this.row(t, "Default agent", "Started in each new worktree", this.pills(t, "ps-agent",
-          [["", "Last used"], ...this.agents.map((a) => [a.name, a.name])], this.agent, (v) => { this.agent = v; })))
+        .child(this.section(t, "启动选项"))
+        .child(this.row(t, "默认智能体", "在新工作区启动", this.pills(t, "ps-agent",
+          [["", "上次使用"], ...this.agents.map((a) => [a.name, a.name])], this.agent, (v) => { this.agent = v; })))
         .child(this.prompts(t))
         .child(this.removal(t));
     return v_flex().id("project-settings").size_full().bg(t.popover).text_size(13).text_color(t.foreground)
       .child(h_flex().h(52).flex_none().px(20).items_center().border_b(1).border_color(t.border)
-        .child(div().flex_1().text_size(16).font_semibold().child(this.machine ? "Project settings · " + this.machine : "Project settings"))
+        .child(div().flex_1().text_size(16).font_semibold().child(this.machine ? "项目设置 · " + this.machine : "项目设置"))
         .child(div().text_size(11.5).text_color(t.dim).child("Esc")))
       .child(div().id("ps-body").flex_1().min_h(0).overflow_y_scrollbar().px(20).py(16).child(body))
       .child(h_flex().h(60).flex_none().px(20).gap(8).items_center().justify_end().border_t(1).border_color(t.border)
-        .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Leave a field blank to keep the current behaviour."))
-        .child(this.button(t, "ps-cancel", "Cancel", () => this.close()))
-        .when(Boolean(p), (el) => el.child(this.button(t, "ps-save", this.saving ? "Saving…" : "Save", (cx) => this.save(cx), true))));
+        .child(div().flex_1().text_size(11.5).text_color(t.dim).child("留空使用默认设置"))
+        .child(this.button(t, "ps-cancel", "取消", () => this.close()))
+        .when(Boolean(p), (el) => el.child(this.button(t, "ps-save", this.saving ? "保存中…" : "保存", (cx) => this.save(cx), true))));
   }
 }

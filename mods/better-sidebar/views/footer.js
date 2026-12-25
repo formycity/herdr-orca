@@ -20,14 +20,14 @@ export class Footer {
       .when(!collapsed, (el) => el.child(div().child(label)));
     if (collapsed) return v_flex().id("sidebar-footer").size_full().relative().bg(t.chrome)
       .items_center().justify_center()
-      .child(row("settings", "settings", "Settings", false, () => run("app.settings")).tooltip("Settings"))
+      .child(row("settings", "settings", "设置", false, () => run("app.settings")).tooltip("设置"))
       .child(sidebarGrip(this, t));
     return v_flex().id("sidebar-footer").size_full().relative().bg(t.chrome).border_t(1).border_color(t.border).px(8).pt(4).pb(8).text_size(13)
       .child(h_flex().items_center()
-        .child(row("settings", "settings", "Settings", false, () => run("app.settings")).flex_1().min_w(0)
+        .child(row("settings", "settings", "设置", false, () => run("app.settings")).flex_1().min_w(0)
           .when(Boolean(updates().app.ready), (el) => el.child(div().size(6).rounded_full().bg(t.accent))))
         .when(!collapsed, (el) => el.child(this.summary(t))))
-      .child(row("machine", "plus", "Add machine", true, () => run("mod.open", { name: "machine-add" })))
+      .child(row("machine", "plus", "添加设备", true, () => run("mod.open", { name: "machine-add" })))
       .child(sidebarGrip(this, t));
   }
 
@@ -37,7 +37,7 @@ export class Footer {
     const { count, blocked } = tally(view, allSpaceIds());
     if (!count) return div();
     return h_flex().flex_none().gap(4).items_center().pr(4).text_size(11.5).text_color(t.dim)
-      .child(`${count} agent${count === 1 ? "" : "s"}`)
+      .child(`${count} 个智能体`)
       .when(blocked > 0, (el) => el.child(div().id("needs-you").font_semibold().text_color(t.blocked).cursor_pointer()
         .tooltip("Go to the first one").on_click(() => this.goToBlocked(view)).child(`· ${blocked} need${blocked === 1 ? "s" : ""} you`)));
   }

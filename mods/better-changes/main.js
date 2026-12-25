@@ -110,7 +110,7 @@ class BetterChanges extends View {
 
   initCommitBox(cx) {
     this.scopeFocus = cx.focus_handle();
-    this.fileFilter = InputState.new({ value: "", placeholder: "Filter by file name" });
+    this.fileFilter = InputState.new({ value: "", placeholder: "按文件名筛选" });
     this.fileFilter.on("change", (_e, cx) => cx.notify());
     this.message = "";
     this.messageRevision = 0;
@@ -121,7 +121,7 @@ class BetterChanges extends View {
     this.amendLoading = false;
     this.amendHead = null;
     this.typing = false;
-    this.input = TextareaState.new({ placeholder: "Commit message", rows: 4 });
+    this.input = TextareaState.new({ placeholder: "提交信息", rows: 4 });
     this.input.on("change", (_e, cx) => {
       this.message = this.input.value();
       this.messageRevision++;

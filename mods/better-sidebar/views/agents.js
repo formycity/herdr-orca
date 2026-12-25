@@ -746,7 +746,7 @@ export class Agents {
       .flex_none()
       .items_center()
       .justify_between()
-      .child(div().text_size(TEXT.label).font_medium().text_color(t.dim).child("Agents"))
+      .child(div().text_size(TEXT.label).font_medium().text_color(t.dim).child("智能体"))
       .child(this.renderSortMenu(sort));
   }
 

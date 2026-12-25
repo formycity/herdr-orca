@@ -112,12 +112,12 @@ function items(p, git) {
       // Once they go to the program, Shift+right-click still opens this menu.
       const toProgram = term?.labels?.["herdr.right-click"] === "program";
       return [
-        ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
-        ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
+        ["向右拆分", "pane.split", { direction: "right", pane: tg.pane }],
+        ["向下拆分", "pane.split", { direction: "down", pane: tg.pane }],
         ...(canDetach ? [["Move to new tab", `my-tabs.detach-pane:${tg.pane}`, {}]] : []),
         ...(termAddr ? [["Rename session…", "session.rename", { terminal: termAddr }]] : []),
         ...(canMove ? [["Move under…", "move-under", { terminal: term.address }]] : []),
-        ...(termAddr ? [["Copy terminal ID", "copy-terminal-id", { terminal: termAddr }]] : []),
+        ...(termAddr ? [["复制终端 ID", "copy-terminal-id", { terminal: termAddr }]] : []),
         ["Zoom", "pane.zoom", { pane: tg.pane }],
         ...(term
           ? [
@@ -127,7 +127,7 @@ function items(p, git) {
             ]
           : []),
         ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
-        ["Close pane", `my-tabs.close-pane:${tg.pane}`, {}],
+        ["关闭窗格", `my-tabs.close-pane:${tg.pane}`, {}],
       ];
     }
     case "tab":
@@ -135,32 +135,32 @@ function items(p, git) {
       const list = panes().filter((x) => x.tab === tg.id && x.terminal);
       const focusedPane = list.find((x) => x.focused) ?? list.find((x) => x.pane === focusedNow()?.pane) ?? list[0];
       return [
-        ...(focusedPane ? [["Copy terminal ID", "copy-terminal-id", { terminal: focusedPane.terminal }]] : []),
-        ["Rename", "tab.rename", { id: tg.id }],
-        ["New tab", "tab.new", { space: tg.space }],
+        ...(focusedPane ? [["复制终端 ID", "copy-terminal-id", { terminal: focusedPane.terminal }]] : []),
+        ["重命名", "tab.rename", { id: tg.id }],
+        ["新建标签页", "tab.new", { space: tg.space }],
         // my-tabs checks it: the last tab of a worktree space removes the worktree instead.
-        ["Close", `my-tabs.close-tab:${tg.id}`, {}],
+        ["关闭", `my-tabs.close-tab:${tg.id}`, {}],
       ];
       }
     case "space":
       return [
-        ...(tg.id ? [[pinned(tg.id) ? "Unpin workspace" : "Pin workspace", "pin-space", { id: tg.id }]] : []),
-        ["Rename", "space.rename", { id: tg.id }],
-        ...(git ? [["Project settings…", "project-settings", { space: tg.id }]] : []),
-        ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
+        ...(tg.id ? [[pinned(tg.id) ? "取消置顶" : "置顶工作区", "pin-space", { id: tg.id }]] : []),
+        ["重命名", "space.rename", { id: tg.id }],
+        ...(git ? [["项目设置…", "project-settings", { space: tg.id }]] : []),
+        ...(git ? [["新建工作区", "worktree", { space: tg.id, action: "new" }], ["打开工作区", "worktree", { space: tg.id, action: "open" }]] : []),
         // hibernate mod: stop a space's programs (on this computer or another machine), or start them again.
         // better-sidebar's folders: a repo files with its worktrees, any other space by itself.
         // better-sidebar's worktree notes: one note per checkout, edited in its dialog.
-        ["Note…", "note", { space: tg.id }],
-        ["Move to folder…", "move-folder", { space: tg.id }],
-        ...(tg.id ? [shared("hibernate.sleeping")?.[tg.id] ? ["Wake space", "hibernate", { action: "wake", space: tg.id }] : ["Sleep space", "hibernate", { action: "sleep", space: tg.id }]] : []),
+        ["备注…", "note", { space: tg.id }],
+        ["移至文件夹…", "move-folder", { space: tg.id }],
+        ...(tg.id ? [shared("hibernate.sleeping")?.[tg.id] ? ["唤醒工作区", "hibernate", { action: "wake", space: tg.id }] : ["休眠工作区", "hibernate", { action: "sleep", space: tg.id }]] : []),
         // A worktree space closes by removing its worktree (the dialog checks for unsaved work first).
-        git === "linked" ? ["Close & remove worktree", "worktree", { space: tg.id, action: "remove" }] : ["Close", "space.close", { id: tg.id }],
+        git === "linked" ? ["删除工作区…", "worktree", { space: tg.id, action: "remove" }] : ["关闭", "space.close", { id: tg.id }],
       ];
     default:
       return [
         // At home, not in the focused (maybe worktree) folder: a second space there shares its removal.
-        ["New space", "space.new", newSpaceArgs()],
+        ["新建终端工作区", "space.new", newSpaceArgs()],
         ["Keybinds", "app.help", {}],
         ["Theme: graphite", "app.theme", { name: "graphite" }],
         ["Theme: ink", "app.theme", { name: "ink" }],
@@ -170,7 +170,7 @@ function items(p, git) {
   }
 }
 
-const closes = (it) => it[0].startsWith("Close");
+const closes = (it) => it[0].startsWith("关闭");
 
 function menuIcon(it) {
   const command = it[1];
@@ -284,8 +284,8 @@ export default class Menu extends View {
         .child(Input.new(this.field).w_full().h_full().text_size(13).text_color(t.foreground)))
       .child(div().text_color(t.muted).child("Leave blank to restore the automatic name."))
       .child(h_flex().gap(8).items_center().child(div().flex_1())
-        .child(div().id("cancel-name").px(12).py(6).rounded(6).hover(s => s.bg(t.hover)).on_click(cancel).child("Cancel"))
-        .child(div().id("save-name").px(14).py(6).rounded(6).bg(t.selected).hover(s => s.bg(t.hover)).on_click(() => this.rename()).child("Save")));
+        .child(div().id("cancel-name").px(12).py(6).rounded(6).hover(s => s.bg(t.hover)).on_click(cancel).child("取消"))
+        .child(div().id("save-name").px(14).py(6).rounded(6).bg(t.selected).hover(s => s.bg(t.hover)).on_click(() => this.rename()).child("保存")));
   }
 
   adopt(parent) {

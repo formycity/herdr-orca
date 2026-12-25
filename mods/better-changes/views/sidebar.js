@@ -29,12 +29,12 @@ import {
 } from "./ui.js";
 
 const VIEWS = [
-  { id: "flat", label: "Flat", icon: "flat" },
-  { id: "tree", label: "Tree", icon: "tree" },
+  { id: "flat", label: "列表", icon: "flat" },
+  { id: "tree", label: "目录树", icon: "tree" },
 ];
 const LAYOUTS = [
-  { id: "inline", label: "Inline", icon: "diff-inline" },
-  { id: "split", label: "Side by side", icon: "diff-split" },
+  { id: "inline", label: "行内", icon: "diff-inline" },
+  { id: "split", label: "并排", icon: "diff-split" },
 ];
 
 export const sidebarMethods = {
@@ -97,7 +97,7 @@ export const sidebarMethods = {
           .child(
             HeaderTab({
               id: "tab-changes",
-              label: "Changes",
+              label: "变更",
               count: this.total || null,
               active: this.tab === "changes",
               onClick: (cx) => this.setTab("changes", cx),
@@ -106,7 +106,7 @@ export const sidebarMethods = {
           .child(
             HeaderTab({
               id: "tab-commit",
-              label: "Commits",
+              label: "提交历史",
               count: unpushed,
               active: this.tab === "commit",
               onClick: (cx) => this.setTab("commit", cx),
@@ -117,7 +117,7 @@ export const sidebarMethods = {
         IconButton({
           id: "refresh",
           icon: "refresh",
-          label: "Refresh",
+          label: "刷新",
           spinning: this.refreshSpinning,
           onClick: (cx) => this.refreshAll(cx),
         }),
@@ -165,14 +165,14 @@ export const sidebarMethods = {
         this.menuOpen = open;
         cx.notify();
       },
-      trigger: IconButton({ id: "more-trigger", icon: "more", label: "Options" }),
+      trigger: IconButton({ id: "more-trigger", icon: "more", label: "选项" }),
       children: [
-        MenuLabel("Changes"),
+        MenuLabel("变更"),
         ...VIEWS.map((v) =>
           option("view", v, this.view === v.id, (id, cx) => this.setView(id, cx)),
         ),
         MenuDivider(),
-        MenuLabel("Diff"),
+        MenuLabel("差异"),
         ...LAYOUTS.map((l) =>
           option("layout", l, this.diffLayout === l.id, (id, cx) => this.setDiffLayout(id, cx)),
         ),
@@ -194,18 +194,18 @@ export const sidebarMethods = {
     const reviewed = committed?.files.filter(matches) ?? [];
     const count = new Set([...files, ...reviewed].map(f => f.path)).size;
     if (!conflicts.length && !unstaged.length && !staged.length && !reviewed.length)
-      list.child(Message(this.loading || !this.root ? "Loading changes…" : query ? "No matching files" : "No changes"));
+      list.child(Message(this.loading || !this.root ? "正在加载变更…" : query ? "没有匹配的文件" : "暂无变更"));
     this.groupsDrawn = 0;
-    this.addGroup(list, "conflict", "Conflicts", conflicts);
-    this.addGroup(list, "staged", "Staged", staged);
-    this.addGroup(list, "unstaged", "Unstaged", unstaged);
+    this.addGroup(list, "conflict", "冲突", conflicts);
+    this.addGroup(list, "staged", "已暂存", staged);
+    this.addGroup(list, "unstaged", "未暂存", unstaged);
     if (committed)
       this.addGroup(
         list,
         "committed",
-        "Committed",
+        "已提交",
         reviewed,
-        `vs ${committed.name}`,
+        `对比 ${committed.name}`,
         query ? reviewed.length : committed.total,
       );
     const limit = this.settings.limits.files;
@@ -237,14 +237,14 @@ export const sidebarMethods = {
       .when(!!this.prIntent, el => el.child(this.renderIntent()))
       .when(!!(this.note || this.merge || this.feedback || this.busy), el => el.child(this.renderStatus()))
       .when(!!this.sourceState && !!this.stagedCount, el => el.child(
-        h_flex().justify_end().child(this.sourceButton("message", "✦ Generate with AI", !this.conflicts && !this.amendLoading))
+        h_flex().justify_end().child(this.sourceButton("message", "✦ AI 生成", !this.conflicts && !this.amendLoading))
       ))
       .when(!!this.stagedCount || !!this.message || this.commitMode === "amend", el => el.child(
         TextBox({
           id: "commit-message",
           state: this.input,
           focused: this.typing,
-          label: "Commit message",
+          label: "提交信息",
         }),
       ))
       .child(this.renderCommitButton())
@@ -260,18 +260,18 @@ export const sidebarMethods = {
   },
 
   commitBoxHint() {
-    if (this.amendLoading) return "Loading the latest commit…";
-    if (this.conflicts) return "Resolve conflicts and stage the files before committing.";
+    if (this.amendLoading) return "正在加载最近提交…";
+    if (this.conflicts) return "请先解决冲突并暂存文件";
     if (this.commitMode === "amend") {
-      return "Amend rewrites the latest commit. Unstaged changes stay untouched.";
+      return "将修改最近一次提交";
     }
     return null;
   },
 
   commitButtonLabel() {
-    if (this.operation === "commit") return "Committing…";
-    if (this.operation === "amend") return "Amending…";
-    return this.commitMode === "amend" ? "Amend" : "Commit";
+    if (this.operation === "commit") return "正在提交…";
+    if (this.operation === "amend") return "正在修改提交…";
+    return this.commitMode === "amend" ? "修改上次提交" : "提交";
   },
 
   renderCommitButton() {
@@ -295,7 +295,7 @@ export const sidebarMethods = {
       MenuOption({
         id: "mode-commit",
         icon: "commit",
-        label: "Commit",
+        label: "提交",
         selected: !amend,
         onClick: choose("commit"),
       }),
@@ -305,7 +305,7 @@ export const sidebarMethods = {
         MenuOption({
           id: "mode-amend",
           icon: "amend",
-          label: "Amend",
+          label: "修改上次提交",
           selected: amend,
           onClick: choose("amend"),
         }),
@@ -320,7 +320,7 @@ export const sidebarMethods = {
         this.commitMenuOpen = open;
         cx.notify();
       },
-      trigger: SplitTrigger({ id: "commit-options", label: "Commit options" }),
+      trigger: SplitTrigger({ id: "commit-options", label: "提交和远程操作" }),
       children: [...options, ...this.remoteOptions()],
     });
   },
@@ -329,8 +329,8 @@ export const sidebarMethods = {
     if (!files.length) return;
     const collapsed = this.collapsed.has(scope);
     const bulk = {
-      unstaged: { action: "stage", icon: "plus", label: "Stage all" },
-      staged: { action: "unstage", icon: "minus", label: "Unstage all" },
+      unstaged: { action: "stage", icon: "plus", label: "全部暂存" },
+      staged: { action: "unstage", icon: "minus", label: "全部取消暂存" },
     }[scope];
     list.child(
       GroupHeader({
@@ -444,7 +444,7 @@ export const sidebarMethods = {
         IconButton({
           id: `stage-${file.path}`,
           icon: "plus",
-          label: "Stage",
+          label: "暂存",
           small: true,
           onClick: (cx) => this.indexAction("stage", file.path, cx),
         }),
@@ -454,7 +454,7 @@ export const sidebarMethods = {
         IconButton({
           id: `unstage-${file.path}`,
           icon: "minus",
-          label: "Unstage",
+          label: "取消暂存",
           small: true,
           onClick: (cx) => this.indexAction("unstage", file.path, cx),
         }),
@@ -467,7 +467,7 @@ export const sidebarMethods = {
     if (this.commitsError) return list.child(Message(this.commitsError, true));
     if (!this.commits.length)
       return list.child(
-        Message(this.commitsLoading || !this.root ? "Loading history…" : "No commits yet"),
+        Message(this.commitsLoading || !this.root ? "正在加载历史…" : "暂无提交"),
       );
     this.groupsDrawn = 0;
     const remote = this.committed;
@@ -548,7 +548,7 @@ export const sidebarMethods = {
           .justify_center()
           .text_size(TEXT.small)
           .text_color(t.muted)
-          .child(this.commitsLoading ? "Loading…" : "Load more"),
+          .child(this.commitsLoading ? "加载中…" : "加载更多"),
       );
   },
 
@@ -623,7 +623,7 @@ export const sidebarMethods = {
         IconButton({
           id: "commit-back",
           icon: "chevron-left",
-          label: "Back to commits",
+          label: "返回提交历史",
           onClick: (cx) => {
             this.selectedCommit = null;
             this.commitToken++;
@@ -646,7 +646,7 @@ export const sidebarMethods = {
         IconButton({
           id: "commit-open",
           icon: "external-link",
-          label: "Open on GitHub",
+          label: "在 GitHub 打开",
           onClick: (cx) => cx.open_url(url),
         }),
       );
@@ -690,10 +690,10 @@ export const sidebarMethods = {
   renderCommitChanges() {
     const changes = v_flex().id("commit-changes").flex_none().p(6);
     if (this.commitFilesError) return changes.child(Message(this.commitFilesError, true));
-    if (this.commitFilesLoading) return changes.child(Message("Loading changes…"));
+    if (this.commitFilesLoading) return changes.child(Message("正在加载变更…"));
     if (this.commitFiles.length) {
       changes.child(
-        GroupHeader({ id: "group-commit", label: "Changes", count: this.commitFiles.length }),
+        GroupHeader({ id: "group-commit", label: "变更", count: this.commitFiles.length }),
       );
     }
     this.addRows(changes, "commit", this.commitFiles);

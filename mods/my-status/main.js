@@ -49,7 +49,7 @@ export default class WorkspaceStatus extends View {
     const b = keys().find((k) => k.section === "global" && k.action === "app.palette");
     const parts = b && b.keys.endsWith("--") ? [...b.keys.slice(0, -2).split("-"), "-"] : b?.keys.split("-");
     const key = parts && parts.map((p) => mod[p.toLowerCase()] ?? p.toUpperCase()).join("");
-    return key ? `${key}  commands` : "commands";
+    return key ? `${key}  命令` : "命令";
   }
 
   prIcons(pr, t) {
@@ -82,7 +82,7 @@ export default class WorkspaceStatus extends View {
       pr = tg ? this.prs[tg.key] : null;
     }
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
-      .when(part !== "commands", el => el.child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer")))
+      .when(part !== "commands", el => el.child(label(space?.machine ? "server" : "monitor", space?.machine ?? "本机")))
       .when(part !== "machine", el => el
         .child(div().flex_1())
         .when(Boolean(branch), el => el.child(label("branch", branch)))
