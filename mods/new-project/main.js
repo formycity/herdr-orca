@@ -1,12 +1,13 @@
+import { python, portablePath, pathKey } from "./portable.js";
 // Add a project (cmd-shift-n), after Orca's: open an existing folder, clone from a Git URL,
 // or create an empty one. Clones and new projects go under a default location that's
 // asked for once and remembered (shared "projects.location").
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, closeOverlay, pickFolder, run, exec, home, shared, setShared } from "herdr";
+import { notify, spaces, panes, theme, props, closeOverlay, pickFolder, run, exec, home, shared, setShared } from "herdr";
 
 const LOCATION = "projects.location";
-const tilde = (p) => (p && p.startsWith(home()) ? `~${p.slice(home().length)}` : p ?? "");
+const tilde = (p) => (p && p.startsWith(portablePath(home())) ? `~${p.slice(portablePath(home()).length)}` : p ?? "");
 const expand = (p) => (p.startsWith("~/") ? home() + p.slice(1) : p === "~" ? home() : p);
 const icon = (name, size = 16) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
 // owner/repo or a GitHub URL (cloned with gh), else any git URL; and the folder it lands in.
@@ -16,10 +17,9 @@ function source(text) {
   if (m) return { gh: `${m[1]}/${m[2]}`, name: m[2] };
   return { url: t, name: t.split(/[/:]/).pop()?.replace(/\.git$/, "") ?? "" };
 }
-const sh = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 const ACTIONS = [
-  { id: "browse", icon: "folder", title: "Browse folder", hint: "Local project, Git repo, or folder with many repos" },
+  { id: "browse", icon: "folder", title: "Browse folder", hint: "Open a local repository or folder" },
   { id: "clone", icon: "git-branch", title: "Clone from URL", hint: "Clone a remote Git repository" },
   { id: "create", icon: "folder-plus", title: "Create new project", hint: "Start from an empty folder" },
 ];
@@ -38,7 +38,7 @@ export default class NewProject extends View {
     this.url = field("https://github.com/owner/repo, owner/repo, or git@…", (cx) => this.clone(cx));
     this.name = field("my-project", (cx) => this.create(cx));
     this.location = field("Where projects go, e.g. ~/Projects", (cx) => (this.step === "clone" ? this.clone(cx) : this.create(cx)));
-    this.location.set_value(tilde(shared(LOCATION) ?? ""));
+    this.location.set_value(tilde(shared(LOCATION) ?? "~/code"));
   }
 
   close() { closeOverlay(props()?.overlay); }
@@ -51,40 +51,50 @@ export default class NewProject extends View {
     cx.notify();
   }
 
+  async add(folder) {
+    const root = await exec("git", ["-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    const path = root.code === 0 ? portablePath(root.stdout.trim()).replace(/\/\.git$/, "") : portablePath(folder);
+    const saved = shared("orca.projects") ?? [];
+    if (!saved.some(item => pathKey(item) === pathKey(path))) setShared("orca.projects", [...saved, path]);
+    const all = panes();
+    const existing = spaces().find(s => !s.machine && (pathKey(s.folder) === pathKey(path) ||
+      all.some(p => pathKey(p.cwd) === pathKey(path) && s.tabs.some(t => t.id === p.tab))));
+    if (existing) run("space.select", {id: existing.id});
+    else run("space.new", {folder: path});
+    this.close();
+  }
+
   browse(cx) {
-    cx.spawn(async () => {
+    cx.spawn(async (cx) => {
       const folder = await pickFolder({ prompt: "Open a project folder" }).catch(() => null);
       if (!folder) return;
-      this.close();
-      run("space.new", { folder });
+      try { await this.add(folder); } catch (err) { this.error = String(err.message ?? err); cx.notify(); }
     });
   }
 
   chooseLocation(cx) {
     cx.spawn(async (cx) => {
       const folder = await pickFolder({ prompt: "Default location for new projects" }).catch(() => null);
-      if (folder) { this.location.set_value(tilde(folder)); this.error = ""; }
+      if (folder) { this.location.set_value(tilde(portablePath(folder))); this.error = ""; }
       cx.notify();
     });
   }
 
   // The parent folder typed or picked; remembered as the default for next time.
   async parent() {
-    const dir = expand(this.location.value().trim());
+    const dir = portablePath(expand(portablePath(this.location.value().trim())));
     if (!dir) throw new Error("Choose a default location for your projects first.");
-    const r = await exec("mkdir", ["-p", dir]).catch(() => null);
+    const r = await exec(python, ["-c", "import os,sys; os.makedirs(sys.argv[1], exist_ok=True)", dir]).catch(() => null);
     if (r?.code !== 0) throw new Error(`Can't use ${tilde(dir)}: ${(r?.stderr ?? "").trim() || "not writable"}`);
     setShared(LOCATION, dir);
     return dir;
   }
 
   async free(path) {
-    const r = await exec("test", ["-e", path]).catch(() => null);
-    return r?.code !== 0;
+    const r = await exec(python, ["-c", "import os,sys; sys.exit(int(os.path.lexists(sys.argv[1])))", path]);
+    return r.code === 0;
   }
 
-  // The clone runs in the new space's terminal: progress shows, no 30s exec limit,
-  // and it ends in a shell inside the repo.
   clone(cx) {
     if (this.busy) return;
     const src = source(this.url.value());
@@ -94,9 +104,11 @@ export default class NewProject extends View {
       try {
         const dir = await this.parent(), dest = `${dir}/${src.name}`;
         if (!(await this.free(dest))) throw new Error(`${tilde(dest)} already exists. Use Browse folder to open it.`);
-        const cmd = src.gh ? `gh repo clone ${sh(src.gh)} ${sh(src.name)}` : `git clone ${sh(src.url)} ${sh(src.name)}`;
-        this.close();
-        run("space.new", { folder: dir, argv: ["sh", "-c", `${cmd} && cd ${sh(src.name)} && exec "\${SHELL:-zsh}" -l`] });
+        const r = src.gh
+          ? await exec("gh", ["repo", "clone", src.gh, dest], {timeout: 600000})
+          : await exec("git", ["clone", "--", src.url, dest], {timeout: 600000});
+        if (r.code !== 0) throw Error(r.stderr.trim() || "Clone failed");
+        await this.add(dest);
       } catch (e) { this.error = String(e?.message ?? e); this.busy = false; cx.notify(); }
     });
   }
@@ -110,10 +122,13 @@ export default class NewProject extends View {
       try {
         const dir = await this.parent(), dest = `${dir}/${name}`;
         if (!(await this.free(dest))) throw new Error(`${tilde(dest)} already exists. Use Browse folder to open it.`);
-        const r = await exec("sh", ["-c", 'mkdir "$1" && git -C "$1" init -q', "sh", dest]);
+        const made = await exec(python, ["-c", "import os,sys; os.mkdir(sys.argv[1])", dest]);
+        if (made.code !== 0) throw Error(made.stderr || "Could not create directory");
+        const r = await exec("git", ["-C", dest, "init", "-q"]);
         if (r.code !== 0) throw new Error((r.stderr || "Couldn't create it").trim());
-        this.close();
-        run("space.new", { folder: dest });
+        const init = await exec("git", ["-C", dest, "commit", "--allow-empty", "-m", "Initial commit"]);
+        if (init.code !== 0) notify({ title: "Initial commit failed", body: init.stderr, level: "warning" });
+        await this.add(dest);
       } catch (e) { this.error = String(e?.message ?? e); this.busy = false; cx.notify(); }
     });
   }
@@ -159,8 +174,7 @@ export default class NewProject extends View {
     return v_flex().gap(6)
       .child(this.label(t, "Default location"))
       .child(h_flex().gap(8).child(div().flex_1().min_w(0).child(this.input(t, "np-location", this.location)))
-        .child(this.button(t, "np-choose", "Choose folder", (cx) => this.chooseLocation(cx))))
-      .child(div().text_size(11.5).text_color(t.dim).child("Remembered for next time."));
+        .child(this.button(t, "np-choose", "Choose folder", (cx) => this.chooseLocation(cx))));
   }
 
   start(t) {
@@ -177,8 +191,9 @@ export default class NewProject extends View {
         .when(on, (el) => el.child(div().px(6).py(1).rounded(5).bg(t.raised).text_size(11).text_color(t.muted).child("↵")));
     };
     return v_flex().gap(14)
-      .child(this.header(t, "Add a project", "Open one you have, or bring a new one in."))
+      .child(this.header(t, "Add a project", "Local folder or Git repository"))
       .child(row(ACTIONS[0], 0))
+      .when(Boolean(this.error), el => el.child(div().text_color(t.blocked).child(this.error)))
       .child(div().text_size(11.5).font_semibold().text_color(t.dim).child("OTHER WAYS TO ADD"))
       .child(v_flex().gap(8).children(ACTIONS.slice(1).map((a, i) => row(a, i + 1))));
   }
@@ -208,7 +223,7 @@ export default class NewProject extends View {
   createStep(t) {
     const name = this.name.value().trim(), loc = this.location.value().trim();
     return v_flex().gap(14)
-      .child(this.header(t, "Create new project", "An empty folder with a fresh Git repository."))
+      .child(this.header(t, "Create new project", "Initialize a Git repository with an empty commit."))
       .child(v_flex().gap(6).child(this.label(t, "Name")).child(this.input(t, "np-name", this.name)))
       .child(this.locationField(t))
       .when(Boolean(name && loc), (el) => el.child(div().text_size(12).text_color(t.muted).child(`Creates ${loc.replace(/\/+$/, "")}/${name}, in a new space.`)))

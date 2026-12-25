@@ -18,3 +18,6 @@ jmalicki/herdr-mod-ai-usage (MIT) does; no code is copied from it.
 
 mods/file-icons bundles icons from the Material Icon Theme (MIT). Its notices
 are in that folder.
+
+本地定制版本加入项目分组、自动创建 worktree、Codex 英文分支命名、跨平台路径和安装工具。
+新增 Better Changes 与 Better Config，来源及许可见 THIRD_PARTY.md。

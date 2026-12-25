@@ -1,3 +1,4 @@
+import { python } from "../portable.js";
 // Folders (the sidebar's named sections) live on the machine they describe: each one
 // keeps data/folders.json in its own Herdr home, and this window only reads them and
 // shows them under that machine. Filing a project writes to that machine's file, so
@@ -15,7 +16,7 @@
 // { version: 1, groups: [{ id, name, color, home, parent }],
 //   projects: { <unit key>: <group id> }, folds: { "<machine>|<id>": bool } }
 // A group's parent is another group's id on the same machine, or null for top level.
-import { appHome, exec, readTextFile, setShared, shared, checking } from "herdr";
+import { home as localHome, appHome, exec, readTextFile, setShared, shared, checking } from "herdr";
 
 const KEY = "better-sidebar.groups";
 const MIGRATED = "better-sidebar.folders.migrated";
@@ -97,6 +98,7 @@ function publish(s) {
 
 export async function machineHome(m) {
   m = machine(m);
+  if (m === null) return localHome();
   if (homes.has(m)) return homes.get(m);
   let home = "";
   try {
@@ -439,6 +441,10 @@ async function writeMachine(m, next) {
     const body = JSON.stringify(diskForm(m, next), null, 2) + "\n";
     // The temp file sits beside data/, outside the watched folder. Its name carries this
     // process's id, so a half-written file is never reused.
+    if (m === null) {
+      const write = "import os,sys,tempfile; p=sys.argv[1]; d=os.path.dirname(p); os.makedirs(d,exist_ok=True); f=tempfile.NamedTemporaryFile(dir=d,delete=False); f.write(sys.argv[2].encode('utf8')); f.close(); os.replace(f.name,p)";
+      return (await exec(python, ["-c", write, file, body], {timeout: WRITE_TIMEOUT_MS})).code === 0;
+    }
     const script = `f=${quote(file)}; d=${quote(dir)}; t="$d/../.folders.json.tmp."$$; mkdir -p "$d" ` +
       `&& printf %s ${quote(base64(body))} | base64 -d > "$t" && mv "$t" "$f"`;
     const r = await exec("sh", ["-c", script], { ...on(m), timeout: WRITE_TIMEOUT_MS });

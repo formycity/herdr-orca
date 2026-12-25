@@ -1,3 +1,4 @@
+import { portablePath } from "./portable.js";
 // Git and GitHub reads for the Create worktree dialog. Git runs on the space's
 // machine (`on`); gh runs here with -R, using the person's own login.
 import { exec, panes } from "herdr";
@@ -35,7 +36,7 @@ export async function repoOf(folder, on) {
   if (!folder) return null;
   const common = await git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], on);
   if (!common.ok) return null;
-  const main = common.out.endsWith("/.git") ? common.out.slice(0, -5) : common.out;
+  const main = portablePath(common.out).endsWith("/.git") ? portablePath(common.out).slice(0, -5) : portablePath(common.out);
   const origin = await git(main, ["remote", "get-url", "origin"], on);
   return { main, name: main.split("/").pop(), gh: origin.ok ? githubRepo(origin.out) : null };
 }

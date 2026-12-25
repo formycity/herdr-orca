@@ -1,5 +1,6 @@
+import { pathKey } from "../portable.js";
 import { pinPosition, RAIL_WIDTH } from "./sidebar-width.js";
-import { workspaceRows } from "./workspace-rows.js";
+
 // The spaces list: the branch and PR status under each name, nested worktrees.
 // Repository facts follow each space's first terminal.
 import { div, image } from "gpui-kit";
@@ -612,7 +613,7 @@ export class Spaces {
         .replace(/\/\.git\/?$/, "")
         .split("/")
         .pop();
-      parents[w.id] = { key: g.repo, label: (main && shownName(main.w, main.g, settings)) || folder };
+      parents[w.id] = { key: g.repo, cwd: checkouts.get(w.id).folder, branch: g.branch, label: (main && shownName(main.w, main.g, settings)) || folder };
     }
     const text = JSON.stringify(parents);
     if (text === this.parentsText) return;
@@ -771,10 +772,13 @@ export class Spaces {
       if (!r.g || r.g.linked || placed.has(r.g.repo)) continue;
       placed.add(r.g.repo);
       const kids = worktrees.get(r.g.repo) ?? [];
-      this.worktreeCount[r.g.repo] = kids.length;
+      const open = new Set(kids.map(k => pathKey(k.g.root)));
+      const closed = (r.g.linkedTrees ?? []).filter(k => !open.has(pathKey(k.path)));
+      this.worktreeCount[r.g.repo] = kids.length + closed.length;
       this.worktreeIds[r.g.repo] = kids.map((k) => k.w.id);
       // A folded repo keeps its worktrees out of the list (its row's chevron).
       if (this.reposFolded.has(r.g.repo)) continue;
+      out[out.length - 1].closedTrees = closed;
       kids.forEach((k, n) => out.push({ ...k, tree: n === kids.length - 1 ? "└─" : "├─" }));
     }
     this.drawn = out;
@@ -949,7 +953,16 @@ export class Spaces {
   }
 
   workspaceBlock({ batch, chips }, t, inFolder = false) {
-    if (!chips) return this.row(batch[0], t, inFolder);
+    if (!chips) {
+      const r = batch[0], row = this.row(r, t, inFolder);
+      if (!r.closedTrees?.length) return row;
+      return v_flex().flex_none().child(row).children(r.closedTrees.map(({path, branch}) =>
+        h_flex().id("checkout-" + path).h(32).pl(this.rowLeft(inFolder) + TREE_STEP).gap(6)
+          .items_center().cursor_pointer().rounded(6).hover(s => s.bg(t.hover)).tooltip(path)
+          .on_click(() => run("space.new", {folder: path}))
+          .child(Icon("branch", 13).text_color(t.dim))
+          .child(div().min_w(0).truncate().text_color(t.muted).child(branch ?? path.split("/").pop()))));
+    }
     const pl = this.rowLeft(inFolder) + (batch[0].tree ? TREE_STEP : 0);
     return h_flex().w_full().flex_none().flex_wrap().gap(5).py(4).pr(6).pl(pl)
       .children(batch.map(({ w, i, g, tree }) => {
@@ -973,7 +986,7 @@ export class Spaces {
   // spaces is dragged, a zone at the end makes a new folder with it.
   groupedRows(rows, t, m) {
     const s = this.frame.groups;
-    const blocks = list => workspaceRows(list, id => this.agents.quiet(id), r => this.rowIds(r));
+    const blocks = list => list.map(r => ({ key: "grow-" + r.w.id, ids: this.rowIds(r), batch: [r], chips: false }));
     const shown = new Set(groupsOn(s, m).map((group) => group.id));
     const units = [];
     for (const r of rows) {
@@ -1910,20 +1923,18 @@ export class Spaces {
       .flex_none()
       .gap(1)
       .items_center()
-      .when((kids > 0 || agents) && (hovered || folded), (el) =>
+      .when(kids > 0 || agents, (el) =>
         el.child(
           button("repo-fold", folded ? "chevron-right" : "chevron-down", this.foldLabel(kids, agents, folded), (cx) => this.toggleAgents(w, g, cx)),
         ),
       )
-      .when(hovered, (el) =>
-        el
-          .child(button("repo-menu", "ellipsis", "Space options", () => this.menu(w)))
-          .child(
-            button("repo-new-worktree", "plus", "New worktree", () =>
-              openOverlay({ mod: "new-worktree", kind: "dialog", width: 560, height: 780, props: { space: w.id, folder: spaceFolder(w, panes()) } }),
-            ),
-          ),
-      );
+      .when(hovered, el => el.child(button("repo-menu", "ellipsis", "Space options", () => this.menu(w))))
+      .child(IconButton({ id: "quick-" + w.id, icon: "plus", label: "New worktree", iconSize: 13, muted: true })
+        .size(22).on_mouse_down("left", (_e, cx) => {
+          cx.stop_propagation();
+          openOverlay({ mod: "new-worktree", kind: "dialog", width: 560, height: 780,
+            props: { space: w.id, folder: g.root ?? spaceFolder(w, panes()), quick: !w.machine } });
+        }));
   }
 
   foldLabel(kids, agents, folded) {
@@ -2085,6 +2096,16 @@ export class Spaces {
     const collapsed = !live && narrow;
     this.agents.refresh(spaceList, live);
     const rows = this.grouped(t, collapsed);
+    const saved = shared("orca.projects") ?? [];
+    if (!collapsed) for (const folder of saved) {
+      if (spaceList.some(w => !w.machine && (pathKey(w.folder) === pathKey(folder) || pathKey(this.frame.checkouts.get(w.id)?.folder) === pathKey(folder)))) continue;
+      rows.push(h_flex().id("saved-" + folder).h(34).px(8).gap(6).items_center()
+        .child(Icon("folder", 14).text_color(t.dim))
+        .child(div().flex_1().truncate().cursor_pointer().tooltip(folder)
+          .on_click(() => run("space.new", { folder })).child(folder.split("/").pop()))
+        .child(IconButton({ id: "forget-" + folder, icon: "x", label: "Remove from sidebar",
+          onClick: () => setShared("orca.projects", saved.filter(p => p !== folder)) })));
+    }
     this.scrollToActive(spaceList, viewH, zoom);
     this.clampScroll(contentH, viewH);
     const scrollbar = thumbGeometry(this.offset, contentH, viewH);
@@ -2130,7 +2151,7 @@ export class Spaces {
           .justify_between()
           .text_size(TEXT.label)
           .text_color(t.dim)
-          .when(!collapsed, (el) => el.child("Spaces"))
+          .when(!collapsed, (el) => el.child("Projects"))
           .child(
             h_flex()
               .gap(2)
@@ -2139,10 +2160,10 @@ export class Spaces {
                 IconButton({
                   id: "space-new",
                   icon: "plus",
-                  label: "New space",
+                  label: "Add project",
                   iconSize: 14,
                   muted: true,
-                  onClick: () => this.newSpace(this.focusedMachine()),
+                  onClick: () => run("mod.open", { name: "new-project" }),
                 }),
               ),
           ),

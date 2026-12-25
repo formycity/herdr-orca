@@ -1,3 +1,4 @@
+import { portablePath } from "./portable.js";
 // Settings belong to the main checkout on its own machine.
 import { legacy, readProjects } from "./project-store.js";
 import { writeProject } from "./project-write.js";
@@ -51,11 +52,11 @@ export default class ProjectSettings extends View {
       const folder = this.space && place(this.space);
       const top = folder && (await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on: this.machine }).catch(() => null));
       if (top?.code !== 0) { this.project = null; return cx.notify(); }
-      const common = top.stdout.trim(), main = common.replace(/\/\.git\/?$/, "");
+      const common = portablePath(top.stdout.trim()), main = common.replace(/\/\.git\/?$/, "");
       const url = (await exec("git", ["remote", "get-url", "origin"], { cwd: main, on: this.machine }).catch(() => null))?.stdout?.trim() ?? "";
       const gh = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(url)?.[1] ?? null;
       try {
-        this.home = this.machine ? (await exec("printenv", ["HOME"], { on: this.machine, timeout: 5000 })).stdout.trim() : home();
+        this.home = this.machine ? (await exec("printenv", ["HOME"], { on: this.machine, timeout: 5000 })).stdout.trim() : portablePath(home());
         const { disk, projects } = await readProjects(this.machine, this.home);
         this.original = disk[main];
         this.old = this.machine && !this.original && legacy(this.machine)[main];
@@ -105,7 +106,7 @@ export default class ProjectSettings extends View {
       ...(v("name") ? { name: v("name") } : {}),
       ...(this.icon !== "auto" ? { icon: { kind: this.icon, emoji: v("emoji"), color: this.color } } : {}),
       ...(v("base") ? { base: v("base") } : {}),
-      ...(v("location") ? { location: v("location").replace(/^~(?=\/|$)/, () => this.home).replace(/\/+$/, "") } : {}),
+      ...(v("location") ? { location: portablePath(v("location")).replace(/^~(?=\/|$)/, () => this.home).replace(/\/+$/, "") } : {}),
       ...(v("issue_branch") ? { issue_branch: v("issue_branch") } : {}),
       ...(v("setup") ? { setup: v("setup") } : {}),
       ...(v("issue_prompt") ? { issue_prompt: v("issue_prompt") } : {}),
@@ -135,6 +136,7 @@ export default class ProjectSettings extends View {
   }
 
   remove() {
+    if (!this.machine) setShared("orca.projects", (shared("orca.projects") ?? []).filter(path => path !== this.project.main));
     const groupKey = JSON.stringify([this.machine, this.project.common]);
     for (const sp of this.members ?? []) run("space.close", { id: sp.id, confirmed: true });
     const g = shared(GROUPS);
@@ -287,7 +289,7 @@ export default class ProjectSettings extends View {
           .child(div().flex_1().min_w(0).child(this.input(t, "ps-location", this.f.location)))
           .when(!this.machine, el => el.child(this.button(t, "ps-pick", "Choose…", (cx) => cx.spawn(async (cx) => {
             const dir = await pickFolder({ prompt: "Where this project's worktrees go" }).catch(() => null);
-            if (dir) this.f.location.set_value(this.tilde(dir));
+            if (dir) this.f.location.set_value(this.tilde(portablePath(dir)));
             cx.notify();
           }))))))
         .child(this.row(t, "Issue branch name", "{number} and {slug} are filled in", this.input(t, "ps-issue", this.f.issue_branch)))

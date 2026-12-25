@@ -1,3 +1,4 @@
+import { portablePath, pathKey } from "../portable.js";
 // Reading a space's checkout from Git, with no view state.
 import { exec } from "herdr";
 
@@ -62,7 +63,7 @@ export async function readCheckout(cwd, on) {
   });
   if (top.code !== 0 || common.code !== 0) throw new Error("Cannot read repository metadata");
 
-  const repo = common.stdout.trim();
+  const repo = portablePath(common.stdout.trim());
   const info = {
     name: repo.endsWith("/.git")
       ? basename(repo.slice(0, -5))
@@ -71,8 +72,18 @@ export async function readCheckout(cwd, on) {
     ahead: 0,
     behind: 0,
     repo: JSON.stringify([on, repo]),
-    linked: repo !== `${top.stdout.trim()}/.git`,
+    linked: pathKey(repo) !== pathKey(`${top.stdout.trim()}/.git`),
   };
+  info.root = portablePath(top.stdout.trim());
+  if (!info.linked && !on) {
+    const list = await exec("git", ["worktree", "list", "--porcelain", "-z"], {cwd});
+    if (list.code === 0) info.linkedTrees = list.stdout.split("\0\0").slice(1).map(block => {
+      const fields = block.split("\0");
+      const path = fields.find(s => s.startsWith("worktree "))?.slice(9);
+      const branch = fields.find(s => s.startsWith("branch refs/heads/"))?.slice(18);
+      return path && !fields.some(s => s.startsWith("prunable")) ? {path, branch} : null;
+    }).filter(Boolean);
+  }
   for (const line of status.stdout.split("\n")) {
     if (line.startsWith("# branch.head ")) info.branch = line.slice(14);
     else if (line.startsWith("# branch.ab ")) {

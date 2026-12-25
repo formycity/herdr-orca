@@ -1,3 +1,4 @@
+import { watchBranches } from "./views/task-branch.js";
 import { progress, RAIL_WIDTH } from "./views/sidebar-width.js";
 import { sidebarGrip } from "./views/sidebar-grip.js";
 // Better Sidebar: spaces, agents, a footer and a right panel toggle. A layout puts
@@ -30,6 +31,7 @@ export default class BetterSidebar extends View {
       this.part.init(given, cx);
       return;
     }
+    watchBranches(cx);
     this.pins = new WorkspacePins();
     this.pins.init(cx);
     this.spaces = new Spaces();

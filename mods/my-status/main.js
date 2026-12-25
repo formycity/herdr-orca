@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, theme, run, window, keys, props, exec } from "herdr";
+import { spaces, panes, theme, run, window, keys, props, exec, shared } from "herdr";
 
 const PR_EVERY = 60 * 1000; // ms, re-check the focused branch's PR
 const PR_FIELDS = "number,title,state,isDraft,url,closingIssuesReferences";
@@ -18,8 +18,11 @@ export default class WorkspaceStatus extends View {
   target() {
     const pane = panes().find((p) => p.focused);
     const space = spaces().find((s) => s.active);
-    if (!pane?.cwd || !pane.branch) return null;
-    return { cwd: pane.cwd, branch: pane.branch, on: space?.machine ?? null, key: `${space?.machine ?? ""}|${pane.cwd}|${pane.branch}` };
+    if (!pane?.cwd) return null;
+    const current = shared("better-sidebar.space-parents")?.[space?.id];
+    const branch = (current?.cwd === pane.cwd && current.branch) || pane.branch;
+    if (!branch) return null;
+    return { cwd: pane.cwd, branch, on: space?.machine ?? null, key: `${space?.machine ?? ""}|${pane.cwd}|${branch}` };
   }
 
   fetchPr(tg, cx) {
@@ -70,10 +73,11 @@ export default class WorkspaceStatus extends View {
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     // part "machine": the machine only (right end); "commands": branch, PR and palette hint
     const part = props()?.part;
-    let pr = null;
+    let pr = null, branch = space?.branch;
     if (part !== "machine") {
       const tg = this.target();
       if (tg && tg.key !== this.key) this.fetchPr(tg, cx);
+      branch = tg?.branch ?? branch;
       this.key = tg?.key ?? null;
       pr = tg ? this.prs[tg.key] : null;
     }
@@ -81,7 +85,7 @@ export default class WorkspaceStatus extends View {
       .when(part !== "commands", el => el.child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer")))
       .when(part !== "machine", el => el
         .child(div().flex_1())
-        .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
+        .when(Boolean(branch), el => el.child(label("branch", branch)))
         .child(h_flex().gap(10).items_center().children(this.prIcons(pr, t)))
         .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t))));
   }

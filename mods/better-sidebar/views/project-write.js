@@ -1,13 +1,15 @@
+import { lockFile, python } from "../portable.js";
 // Identical in sidebar and project-settings. No shell interpolation.
-import { exec } from "herdr";
+import { appHome, exec } from "herdr";
 
 const UPDATE = `
-import json, os, sys, tempfile, fcntl
-folder = os.path.expanduser('~/.config/herdr-app/data')
+import json, os, sys, tempfile
+${lockFile}
+folder = os.path.join(sys.argv[2], "data") if sys.argv[2] else os.path.expanduser('~/.config/herdr-app/data')
 path = os.path.join(folder, 'project-settings.json')
 os.makedirs(folder, mode=0o700, exist_ok=True)
 with open(path+'.lock', 'a') as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX)
+    lock_file(lock)
     try:
         with open(path, encoding='utf8') as f: doc = json.load(f)
     except FileNotFoundError:
@@ -16,7 +18,7 @@ with open(path+'.lock', 'a') as lock:
         sys.exit('Invalid project settings file')
     items = doc['projects']
     root, expected, value = json.loads(sys.argv[1])
-    if not root.startswith('/') or any(not k.startswith('/') or not isinstance(v, dict) for k,v in items.items()):
+    if not os.path.isabs(root) or any(not os.path.isabs(k) or not isinstance(v, dict) for k,v in items.items()):
         sys.exit('Invalid project settings')
     if items.get(root) != expected and items.get(root) != value:
         sys.exit('Project settings changed. Reopen to review the latest version.')
@@ -35,6 +37,6 @@ with open(path+'.lock', 'a') as lock:
 `;
 
 export async function writeProject(on, root, expected, next) {
-  const r = await exec("python3", ["-c", UPDATE, JSON.stringify([root, expected ?? null, next])], { on, timeout: 10000 });
+  const r = await exec(on ? "python3" : python, ["-c", UPDATE, JSON.stringify([root, expected ?? null, next]), on ? "" : appHome()], { on, timeout: 10000 });
   if (r.code !== 0) throw Error(r.stderr?.trim() || "Could not save project settings.");
 }

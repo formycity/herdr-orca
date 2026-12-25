@@ -10,11 +10,4 @@
 
 munza/herdr-mods' license and NOTICE are kept, unmodified, in `licenses/`.
 
-**Not included, install separately:** the layout's Changes panel uses
-[Better Changes](https://github.com/munza/herdr-mods/tree/main/better-changes) and the sidebar's
-"Mod settings" link opens [Better Config](https://github.com/munza/herdr-mods/tree/main/better-config),
-both by Tawsif Aqib (munza). The Automations panel runs the `herdr-automations` CLI from
-[ybbapp/herdr-automations](https://github.com/ybbapp/herdr-automations) (fork of
-[DnzzL/herdr-automations](https://github.com/DnzzL/herdr-automations), MIT). See the README.
-
-Lucide icons (ISC) appear throughout, as in Herdr's own mods.
+本地版本包含 [Better Changes 与 Better Config](https://github.com/munza/herdr-mods/tree/35425e6)，分别为 2.7.0 和 0.4.0。Better Changes 的 place 已设为 none，由布局控制面板位置。自动化功能另需 [herdr-automations](https://github.com/ybbapp/herdr-automations)。

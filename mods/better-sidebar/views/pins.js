@@ -1,3 +1,4 @@
+import { lockFile, python } from "../portable.js";
 // Each machine owns its bare space ids. Only the local menu mirror and pending
 // requests use this client's machine aliases.
 import { appHome, checking, exec, machines, notify, readTextFile, setShared, shared, spaces } from "herdr";
@@ -25,12 +26,13 @@ function parse(raw) {
 // paths. Compare under lock and retry a stale read on the next native refresh.
 // All paths and file contents travel as argv, never interpolated into code.
 const WRITE = `
-import fcntl, os, sys, tempfile
+import os, sys, tempfile
+${lockFile}
 path, expected, updated = sys.argv[1:]
 folder = os.path.dirname(path)
 os.makedirs(folder, mode=0o700, exist_ok=True)
 with open(path + ".lock", "a") as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX)
+    lock_file(lock)
     try:
         with open(path, "rb") as f:
             current = f.read()
@@ -44,6 +46,7 @@ with open(path + ".lock", "a") as lock:
             f.write(updated.encode("utf8"))
             f.flush()
             os.fsync(f.fileno())
+            f.close()
             os.replace(tmp, path)
         finally:
             if os.path.exists(tmp):
@@ -121,7 +124,7 @@ export class WorkspacePins {
             dirty = true;
           }
           if (dirty) {
-            const result = await exec("python3", ["-c", WRITE, path, raw ?? "", JSON.stringify(data)], { on: machine, timeout: 10000 });
+            const result = await exec(machine ? "python3" : python, ["-c", WRITE, path, raw ?? "", JSON.stringify(data)], { on: machine, timeout: 10000 });
             if (!current() || result.code === 3) return;
             if (result.code !== 0) throw new Error(result.stderr || "Pin write failed");
           }

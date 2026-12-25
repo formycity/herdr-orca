@@ -1,1 +1,5 @@
-{ "place": "bottom", "size": 0, "title": "Desktop notifications" }
+{
+  "place": "none",
+  "size": 0,
+  "title": "Desktop notifications"
+}

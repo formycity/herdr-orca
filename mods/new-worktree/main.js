@@ -1,9 +1,11 @@
+import { python, gitBash, portablePath, pathKey } from "./portable.js";
 // Create worktree: pick a source (a branch, an issue, a PR, or nothing), then edit the
 // branch and space names it prefills. Opens an existing checkout instead of making a second.
 // Props: { space?, folder?, machine?, mode?, pick?: { kind: "issue" | "pr", number, title?, head? }, task? }.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { checking, run, props, closeOverlay, theme, spaces, panes, focused, exec, home, appHome, knownAgents, readTextFile, notify, window } from "herdr";
+import { freshName } from "./names.js";
+import { shared, setShared, checking, run, props, closeOverlay, theme, spaces, panes, focused, exec, home, appHome, knownAgents, readTextFile, notify, window } from "herdr";
 import { readProjects } from "./project-store.js";
 import { ROOT, slug, titleSlug, tilde, git, place, repoOf, branches, openPRs, openIssues, prFor, badBranch, parseRef, lookup } from "./git.js";
 import { teamScript, hookEnv } from "./hooks.js";
@@ -27,7 +29,7 @@ export default class NewWorktree extends View {
     const p = props() ?? {};
     this.space = spaces().find((s) => s.id === p.space) ?? spaces().find((s) => s.id === focused()?.space) ?? spaces().find((s) => s.active);
     this.on = p.machine !== undefined ? p.machine : (this.space?.machine ?? null);
-    this.mode = MODES.some((m) => m.id === p.mode) ? p.mode : localStorage.getItem("mode") ?? "branch";
+    this.mode = MODES.some((m) => m.id === p.mode) ? p.mode : "new";
     if (!MODES.some((m) => m.id === this.mode)) this.mode = "branch";
     this.text = "";
     this.at = 0;
@@ -42,15 +44,16 @@ export default class NewWorktree extends View {
     this.agent = localStorage.getItem("agent");
     this.handle = cx.focus_handle();
     this.search = this.field_(cx, "", MODES.find((m) => m.id === this.mode).hint, (v, cx) => this.typed(v, cx));
-    this.branch = this.field_(cx, "", "branch name", () => {});
+    this.branch = this.field_(cx, "", "branch name", value => { if (value !== this.generated) this.generated = null; });
     this.name = this.field_(cx, "", "Follows the folder name", () => {});
     (this.mode === "new" ? this.branch : this.search).focus();
     if (checking()) return;
-    cx.spawn(async (cx) => this.load(p.folder, cx));
+    this.quick = !!p.quick;
     cx.spawn(async (cx) => {
       this.agents = (await knownAgents({ on: this.on }).catch(() => [])).filter((a) => a.installed);
-      if (this.agent == null) this.agent = this.agents.find((a) => /claude/i.test(a.name))?.name ?? "";
+      if (this.agent == null) this.agent = this.agents.find((a) => /codex/i.test(a.name))?.name ?? "";
       cx.notify();
+      await this.load(p.folder, cx);
     });
     cx.spawn(async (cx) => {
       try {
@@ -69,8 +72,18 @@ export default class NewWorktree extends View {
   }
 
   async load(folder, cx) {
-    this.home = this.on ? (await exec("sh", ["-c", 'printf %s "$HOME"'], { on: this.on }).catch(() => null))?.stdout?.trim() : home();
+    if (!folder && !this.space) {
+      this.close();
+      run("mod.open", {name: "new-project"});
+      return;
+    }
+    this.home = this.on ? (await exec("sh", ["-c", 'printf %s "$HOME"'], { on: this.on }).catch(() => null))?.stdout?.trim() : portablePath(home());
     const start = await repoOf(folder || place(this.space), this.on);
+    if (this.quick || (props()?.space && !start)) {
+      if (!start) { this.project = null; this.error = "Project unavailable"; return cx.notify(); }
+      this.projects = [start];
+      return this.choose(start, cx);
+    }
     // Every repo among this machine's spaces, the current one first.
     const seen = new Map(start ? [[start.main, start]] : []);
     for (const s of spaces().filter((s) => (s.machine ?? null) === this.on)) {
@@ -88,7 +101,7 @@ export default class NewWorktree extends View {
 
   // Where a new worktree for this branch goes: the project's location, else ~/.herdr/worktrees/<repo>.
   dirFor(branch) {
-    const at = this.own().location;
+    const at = portablePath(this.own().location);
     return at ? `${at}/${slug(branch)}` : `${ROOT(this.home ?? "")}/${this.project.name}/${slug(branch)}`;
   }
 
@@ -120,15 +133,23 @@ export default class NewWorktree extends View {
     const [store, data, team] = result;
     this.projectOptions = store.projects[project.main] ?? {};
     this.data = data;
+    if (!data.local.length && !data.allRemote.length) {
+      this.error = "Create the first commit in this repository before adding a worktree.";
+      return cx.notify();
+    }
     this.base = this.own().base || data.base;
-    this.agent = this.own().agent ?? localStorage.getItem("agent") ?? this.agents.find(a => /claude/i.test(a.name))?.name ?? "";
+    this.agent = this.own().agent ?? localStorage.getItem("agent") ?? this.agents.find(a => /codex/i.test(a.name))?.name ?? "";
     const yaml = team?.script;
     this.setupScript = [yaml, this.own().setup].filter(Boolean).join("\n") || null;
     // Run by default, skip by default, or ask (no answer yet: Create waits for one).
-    const when = this.own().setupWhen ?? "run";
+    const when = this.own().setupWhen ?? (this.quick ? "ask" : "run");
     this.runSetup = when === "skip" ? false : this.on || when === "ask" ? null : when === "run";
     if (this.mode === "new") this.setPick({ kind: "new" });
     cx.notify();
+    if (this.quick) {
+      this.quick = false;
+      if ((!this.setupScript || this.runSetup != null) && this.plan()?.action === "new" && this.generated) return this.go(cx);
+    }
     if (project.gh) {
       const [prs, issues] = await Promise.all([openPRs(project.gh).catch(() => []), openIssues(project.gh).catch(() => [])]);
       if (this.project !== project) return;
@@ -221,7 +242,8 @@ export default class NewWorktree extends View {
   setPick(item) {
     this.pick = item;
     if (!item) return;
-    const branch = item.kind === "pr" ? item.head : item.kind === "issue" ? (item.pr?.headRefName ?? this.template(item)) : item.branch ?? "";
+    this.generated = item.kind === "new" && this.data ? freshName(this.data, b => this.dirFor(b)) : null;
+    const branch = this.generated ?? (item.kind === "pr" ? item.head : item.kind === "issue" ? (item.pr?.headRefName ?? this.template(item)) : item.branch ?? "");
     const name = item.kind === "pr" || item.kind === "issue" ? item.title : "";
     this.branch.set_value(branch);
     this.name.set_value(name);
@@ -253,7 +275,7 @@ export default class NewWorktree extends View {
 
   setMode(mode, cx, text = "") {
     this.mode = mode;
-    localStorage.setItem("mode", mode);
+    this.quick = false;
     this.at = 0;
     this.menu = null;
     this.text = text;
@@ -309,6 +331,7 @@ export default class NewWorktree extends View {
 
   async create(plan, cx) {
     const r = this.project, on = this.on, pick = this.pick, branch = this.branch.value().trim();
+    const auto = !on && pick.kind === "new" && plan.action === "new" && branch === this.generated && !this.name.value().trim();
     const g = async (args) => {
       const res = await git(r.main, args, on, 600_000);
       if (!res.ok) throw Error(res.err || `git ${args[0]} failed.`);
@@ -325,7 +348,15 @@ export default class NewWorktree extends View {
       await g(["check-ref-format", "--branch", branch]);
       if (plan.fetchFrom && !this.data.allRemote.some((b) => b.name === plan.fetchFrom)) await fetch(plan.fetchFrom);
       // Not tracking the start point, so the first push makes its own remote branch.
+      const since = Math.floor(Date.now() / 1000);
       await g(["worktree", "add", "--no-track", "-b", branch, path, plan.from]);
+      if (auto) {
+        const stat = await exec(python, ["-c", "import os,sys; print(os.stat(sys.argv[1]).st_ino)", path + "/.git"]).catch(() => null);
+        if (stat?.code === 0) {
+          const key = "orca.pendingBranches";
+          setShared(key, { ...shared(key), [pathKey(path)]: { path, branch, since, identity: stat.stdout.trim() } });
+        } else notify({title: "Automatic branch naming unavailable", body: path});
+      }
     }
     // The sidebar reads these to show the issue and PR on the worktree.
     const link = (key, n) => r.gh && git(r.main, ["config", `branch.${branch}.${key}`, `${r.gh}#${n}`], on);
@@ -341,7 +372,7 @@ export default class NewWorktree extends View {
     this.done = true;
     localStorage.setItem("agent", this.agent ?? "");
     const name = this.name.value().trim();
-    const inside = (cwd) => cwd === path || cwd?.startsWith(path + "/");
+    const inside = (cwd) => pathKey(cwd) === pathKey(path) || pathKey(cwd).startsWith(pathKey(path) + "/");
     const s = spaces().find((s) => (s.machine ?? null) === this.on && inside(place(s)));
     if (s) {
       run("space.select", { id: s.id });
@@ -358,18 +389,21 @@ export default class NewWorktree extends View {
     const where = { folder: path, ...(this.on ? { machine: this.on } : {}), ...(name ? { name } : {}) };
     if (!script) return run("space.new", { ...where, ...(agent ? { argv: agent.run } : {}) });
     const q = (a) => `'${String(a).replace(/'/g, `'\\''`)}'`;
-    const inShell = (body) => ["env", ...hookEnv(this.project.main, path), "sh", "-c", 'exec "${SHELL:-/bin/zsh}" -lic "$1"', "sh", body];
+    const win = !this.on && window()?.platform === "windows";
+    const inShell = (body) => win
+      ? [gitBash, "-lc", "export " + hookEnv(this.project.main, path).map(q).join(" ") + "\n" + body]
+      : ["env", ...hookEnv(this.project.main, path), "sh", "-c", 'exec "${SHELL:-/bin/zsh}" -lic "$1"', "sh", body];
     // rc, not status: zsh's $status is read-only.
     const report = 'rc=$?\nif [ "$rc" -eq 0 ]; then echo "Setup finished."; else echo "Setup failed (exit $rc)."; fi';
-    const shell = 'exec "${SHELL:-/bin/zsh}" -l';
+    const shell = win ? "exec bash -i" : 'exec "${SHELL:-/bin/zsh}" -l';
     if (this.own().setupWait || !agent) {
-      run("space.new", { ...where, argv: inShell(`${script}\n${report}\n${agent ? `exec ${agent.run.map(q).join(" ")}` : shell}`) });
+      run("space.new", { ...where, argv: inShell(`${script}\n${report}\n${agent ? `exec ${agent.run.map((arg,i) => q(win && i === 0 ? portablePath(arg) : arg)).join(" ")}` : shell}`) });
       return;
     }
     run("space.new", { ...where, argv: agent.run });
     // The new space shows up a moment later: add a Setup tab, then go back to the agent's tab.
     for (let i = 0; i < 30; i++) {
-      const sp = spaces().find((x) => (x.machine ?? null) === (this.on ?? null) && x.folder === path && x.tabs?.length);
+      const sp = spaces().find((x) => (x.machine ?? null) === (this.on ?? null) && pathKey(x.folder) === pathKey(path) && x.tabs?.length);
       if (sp) {
         const agentTab = sp.tabs[0].id;
         run("tab.new", { space: sp.id, name: "Setup", argv: inShell(`${script}\n${report}\n${shell}`) });
@@ -476,11 +510,11 @@ export default class NewWorktree extends View {
     return v_flex().gap(10).p(12).rounded(10).border_1().border_color(t.border).bg(t.background)
       .child(div().text_size(11).font_medium().text_color(t.dim).child("Details"))
       .child(v_flex().gap(6)
-        .child(this.label(t, "Branch"))
+        .child(this.label(t, "Branch", this.generated ? "Auto" : ""))
         .child(this.input(t, this.branch, { mono: true }))
         .when(Boolean(note), (el) => el.child(div().text_size(11.5).text_color(plan?.error ? t.blocked : t.dim).child(from + note))))
       .child(v_flex().gap(6)
-        .child(this.label(t, "Space name"))
+        .child(this.label(t, "Workspace name"))
         .child(this.input(t, this.name)))
       .child(v_flex().gap(6)
         .child(this.label(t, "Agent", "[Optional]"))

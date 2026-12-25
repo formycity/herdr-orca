@@ -152,3 +152,7 @@ Added files: `views/card.js`, `views/groups.js`, `views/space-agents.js`, `views
 (`bot`, `moon`, `copy`, `ellipsis`, `external`, `folder`, `folder-plus`, `github`, `issue`, `issue-closed`,
 `panel-bottom`, `plug`). `mod.schema.json` is restored so Mod settings can edit the durations.
 Removed: `icons/sliders.svg`.
+
+## 本地定制
+
+按仓库展示已打开及未打开的 worktree，保留项目入口，支持快速创建和 Codex 自动命名、分支状态同步及 Windows 路径处理。

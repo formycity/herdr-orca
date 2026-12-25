@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+const load = path => import("data:text/javascript;base64," + readFileSync(new URL(path, import.meta.url)).toString("base64"));
+const {pathKey, absolute} = await load("../portable.js");
+const {freshName} = await load("../mods/new-worktree/names.js");
+assert.equal(pathKey(String.raw`\\?\C:\Users\张 三\Test\project`), "c:/users/张 三/test/project");
+assert.equal(pathKey(String.raw`\\?\UNC\Server\Share\Repo`), "//server/share/repo");
+assert.equal(pathKey("/tmp/Repo"),"/tmp/Repo");
+assert.ok(absolute("D:/code/work"));
+assert.ok(!absolute("D:relative"));
+assert.equal(freshName({local:[{name:"orca"}],allRemote:[{name:"otter"}],worktrees:[{path:"D:/work/marlin"}]},b=>"D:/work/"+b,()=>0),"dolphin");
+console.log("路径和随机分支重名测试通过");
