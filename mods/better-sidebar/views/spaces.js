@@ -171,7 +171,8 @@ export class Spaces {
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // Space ID -> checkout key at the previous refresh.
-    this.watching = new Set(); // local repos' git folders
+    this.liveCheckouts = new Map(); // Each open lifetime has its own token.
+    this.watching = new Map(); // One cancellable request per local Git common dir.
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
@@ -361,7 +362,7 @@ export class Spaces {
     const selected = checkouts.bySpace.get(active)?.key;
     if (returned || this.activeKey !== selected) {
       this.activeKey = selected;
-      if (selected) this.checked[selected] = 0;
+      if (checkouts.bySpace.get(active)?.folder) this.checked[selected] = 0;
     }
     this.publishParents(sp, checkouts.bySpace);
     const groups = readGroups();
@@ -456,6 +457,7 @@ export class Spaces {
       places[id] = key;
       if (folder) used.set(key, machine);
     }
+    this.retainCheckouts(used);
     const due = new Set([...used.keys()].filter((key) => !(key in this.git)));
 
     this.addChangedBranches(due, now, bySpace);
@@ -464,6 +466,43 @@ export class Spaces {
     this.addReconnected(due, used, machineList, cx);
     this.addFallbacks(due, now, used);
     return due;
+  }
+
+  // Prune even when nothing is due. Closing the last space needs no Git read.
+  retainCheckouts(used) {
+    const released = new Set();
+    for (const key of this.liveCheckouts.keys()) {
+      if (used.has(key)) continue;
+      this.liveCheckouts.delete(key);
+      if (this.git[key]) released.add(this.git[key].repo);
+      delete this.git[key];
+      delete this.checked[key];
+      this.unsure.delete(key);
+      this.pending.delete(key);
+      this.gitChanges?.delete(key);
+    }
+    for (const key of used.keys()) {
+      if (!this.liveCheckouts.has(key)) this.liveCheckouts.set(key, {});
+    }
+    if (released.size) {
+      for (const info of Object.values(this.git)) released.delete(info?.repo);
+      for (const repo of released) this.releaseRepo(repo);
+    }
+  }
+
+  releaseRepo(repo) {
+    const state = this.watching.get(repo);
+    this.watching.delete(repo);
+    state?.request?.cancel();
+    delete this.iconAt[repo];
+    if (repo in this.repoIcons) {
+      delete this.repoIcons[repo];
+      localStorage.setItem("repo.icons", JSON.stringify(this.repoIcons));
+    }
+  }
+
+  close() {
+    this.retainCheckouts(new Map());
   }
 
   // Branch names arrive live from Herdr. Refresh richer Git metadata promptly
@@ -560,18 +599,11 @@ export class Spaces {
         const keys = [...this.pending];
         this.pending.clear();
         for (const key of keys) {
+          if (!this.liveCheckouts.has(key)) continue;
           if (window()?.visible === false) { this.checked[key] = 0; continue; }
           await this.check(key, cx);
         }
       }
-      const used = new Set(
-        Object.values(this.git)
-          .filter(Boolean)
-          .map((g) => JSON.parse(g.repo))
-          .filter(([on]) => !on)
-          .map(([, repo]) => repo),
-      );
-      for (const repo of this.watching) if (!used.has(repo)) this.watching.delete(repo);
       this.refreshing = false;
       cx.notify();
     });
@@ -581,15 +613,21 @@ export class Spaces {
 
   // One place's git. A failure to ask (the machine is away) keeps what it showed.
   async check(key, cx) {
+    const token = this.liveCheckouts.get(key);
     this.gitChanges?.delete(key);
     const [on, cwd] = JSON.parse(key);
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
       const info = await readCheckout(cwd, on);
+      if (this.liveCheckouts.get(key) !== token) return;
+      const previous = this.git[key]?.repo;
       this.git[key] = info;
-      if (info && !on) this.watch(JSON.parse(info.repo)[1], cx);
+      if (previous && previous !== info?.repo && !Object.values(this.git).some(g => g?.repo === previous))
+        this.releaseRepo(previous);
+      if (info && !on) this.watch(info.repo, cx);
     } catch {
+      if (this.liveCheckouts.get(key) !== token) return;
       this.git[key] ??= null;
       this.unsure.add(key);
     }
@@ -597,21 +635,25 @@ export class Spaces {
 
   watch(repo, cx) {
     if (this.watching.has(repo)) return;
-    this.watching.add(repo);
+    const state = {};
+    const dir = JSON.parse(repo)[1];
+    this.watching.set(repo, state);
     cx.spawn(async (cx) => {
       try {
-        while (this.watching.has(repo)) {
-          await watchFolder(repo);
-          const mine = JSON.stringify([null, repo]);
+        while (this.watching.get(repo) === state) {
+          state.request = watchFolder(dir);
+          await state.request;
+          // cancel() also resolves the promise. A reopened repo owns a new state.
+          if (this.watching.get(repo) !== state) return;
           this.gitChanges ??= new Map();
           for (const key of Object.keys(this.git)) {
-            if (this.git[key]?.repo !== mine || this.gitChanges.has(key)) continue;
+            if (this.git[key]?.repo !== repo || this.gitChanges.has(key)) continue;
             const gap = window()?.active && key === this.activeKey ? 3000 : 60000;
             this.gitChanges.set(key, Math.max(Date.now() + 125, (this.checked[key] ?? 0) + gap));
           }
         }
       } catch {
-        this.watching.delete(repo);
+        if (this.watching.get(repo) === state) this.watching.delete(repo);
       }
     });
   }
@@ -622,10 +664,12 @@ export class Spaces {
       if (!g?.repo) continue;
       const at = this.iconAt[g.repo];
       if (at?.busy || now - (at?.t ?? 0) < (at?.failed ? 60000 : 600000)) continue;
-      this.iconAt[g.repo] = { busy: true };
+      const lookup = { busy: true };
+      this.iconAt[g.repo] = lookup;
       const [on] = JSON.parse(g.repo);
       cx.spawn(async (cx) => {
         const found = await findRepoIcon(repoRoot(g), on).then((v) => ({ v }), () => null);
+        if (this.iconAt[g.repo] !== lookup) return;
         this.iconAt[g.repo] = { t: Date.now(), failed: !found };
         if (!found || (this.repoIcons[g.repo] ?? null) === found.v) return;
         if (found.v) this.repoIcons[g.repo] = found.v;
@@ -2092,6 +2136,8 @@ export class Spaces {
   updateColors(sp) {
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const ids = new Set(sp.map((p) => p.id));
+    for (const id of this.shown) if (!ids.has(id)) this.shown.delete(id);
+    for (const id of Object.keys(this.born)) if (!ids.has(id)) delete this.born[id];
     const kept = Object.fromEntries(
       Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)),
     );

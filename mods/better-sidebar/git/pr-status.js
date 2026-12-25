@@ -145,7 +145,10 @@ export class PRStatusObserver {
       if (!this.places.has(key) || place.active) this.places.set(key, place);
     }
     for (const key of this.invalidated) if (!this.places.has(key)) this.invalidated.delete(key);
+    const previousSize = this.entries.size;
     for (const key of this.entries.keys()) if (!this.places.has(key)) this.entries.delete(key);
+    if (this.entries.size !== previousSize) this.publishOpenPRs();
+    for (const key of this.hovered?.keys() ?? []) if (!this.places.has(key)) this.hovered.delete(key);
     for (const key of this.checked.keys()) if (!this.places.has(key)) this.checked.delete(key);
     for (const [key, value] of this.cache)
       if (Date.now() - value.at >= ISSUE_TTL) this.cache.delete(key);

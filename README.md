@@ -90,6 +90,7 @@ GitLab 和 Gitea 合并时会提交预期的源分支 SHA。Gitee 和 CNB 在合
 - 执行 `python3 -B tests/test_source_control.py` 验证本地远端同步、冲突、分支保护和模拟 PR 发布。
 - 执行 `node tests/cleanup.mjs` 验证删除工作区、合并证明和分支保护。
 - 执行 `node tests/actions.mjs` 验证主按钮状态和同步数量。
+- 执行 `node tests/watchers.mjs` 验证工作区关闭、共享 Git 监听和快速重开时的资源释放。
 - 执行 `node tests/pacing.mjs` 验证文件事件合并、慢查询退避和后台 PR 查询频率。
 - 执行 `node tests/paths.mjs` 验证 Windows 路径和随机命名。Node.js 仅用于开发测试。
 - 修改源码后执行安装命令。打包已提交的版本可用 `git archive --format=zip --prefix=herdr-orca/ -o Herdr-Orca-Portable.zip HEAD`。
