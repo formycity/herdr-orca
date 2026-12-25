@@ -110,7 +110,7 @@ def update(q, s):
 
 
 def hosted(s):
-    return s.get("provider") in ("GitLab", "Gitea", "Gitee")
+    return s.get("provider") in ("GitLab", "Gitea", "Gitee", "CNB")
 
 
 def existing(s):
@@ -139,6 +139,9 @@ def generate(revisions, pr=False):
 
 def handle(q):
     action = q["action"]
+    if action == "cnbTest":
+        user = hosting.cnb_cli.call("", "", "/user")
+        return {"status": "CNB CLI · " + user["username"]}
     if action == "githubTest":
         return {"status": "GitHub · " + run("gh", "api", "--hostname", "github.com", "user", "--jq", ".login")}
     if action == "instances":
@@ -153,6 +156,21 @@ def handle(q):
         item = existing(s)
         validate(s)
         return {"pr": item}
+    if action == "badge":
+        s = snapshot()
+        if not hosted(s):
+            return {}
+        try:
+            api = hosting.Forge(s)
+            pr = api.lookup(s, include_closed=True)
+            validate(s)
+        except (RuntimeError, ValueError):
+            return {"prs": [], "branch": s["branch"]}
+        if pr:
+            pr.pop("body", None)
+            pr.update(repository=s["repo"], provider=s["provider"], identity=s["identity"],
+                      url=api.link(True, pr["number"]))
+        return {"prs": [pr] if pr else [], "branch": s["branch"]}
     if action == "state":
         return snapshot()
     s = validate(q)
@@ -168,6 +186,10 @@ def handle(q):
     if not s["repo"]:
         raise RuntimeError("请先配置托管平台")
     if hosted(s):
+        if action == "board":
+            return {"items": hosting.Forge(s).board(q["pr"], q["closed"], q["page"], merged=q.get("merged"))}
+        if action in ("discussion", "comment", "issueState"):
+            return hosting.Forge(s).discussion(q)
         if action == "accept":
             return {"pr": hosting.Forge(s).merge(s, q)}
         if action == "issues":

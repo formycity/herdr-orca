@@ -1442,7 +1442,7 @@ export class Spaces {
 
   // The issues mod's viewer for an issue or PR; Cmd/Ctrl-click opens GitHub instead.
   // Presses stop here: the row selects (and drags) on mouse-up.
-  linkBadge(id, w, { repo, number, pr, url, title, label, color, icon, compact }) {
+  linkBadge(id, w, { provider, identity, repo, number, pr, url, title, label, color, icon, compact }) {
     const shortcut = window().platform === "macos" ? "Cmd" : "Ctrl";
     return h_flex()
       .id(id)
@@ -1451,7 +1451,7 @@ export class Spaces {
       .items_center()
       .cursor_pointer()
       .text_color(color)
-      .tooltip(`${repo}#${number} · ${label}\n${title}\nClick to view · ${shortcut}-click for GitHub`)
+      .tooltip(`${repo}#${number} · ${label}\n${title}\n点击查看 · ${shortcut} + 点击在浏览器打开`)
       .on_mouse_down("left", (_e, cx) => {
         cx.stop_propagation();
         this.pressed = null;
@@ -1462,10 +1462,10 @@ export class Spaces {
         cx.stop_propagation();
         if (this.isPRLinkClick(event)) return cx.open_url(url);
         openOverlay({ mod: "issues", kind: "dialog", width: 0.86, height: 0.9, props: { issue: {
-          repo, number, on: null, pr, folder: spaceFolder(w, panes()), machine: w.machine ?? null } } });
+          provider, identity, repo, number, on: null, pr, folder: spaceFolder(w, panes()), machine: w.machine ?? null } } });
       })
       .child(Icon(icon).size(13).flex_none())
-      .when(!compact, (el) => el.child(div().text_size(TEXT.caption).child(`#${number}`)));
+      .when(!compact, (el) => el.child(div().text_size(TEXT.caption).child((provider === "GitLab" ? "!" : "#") + number)));
   }
 
   issueBadge(w, t) {
@@ -1486,7 +1486,7 @@ export class Spaces {
     for (const pr of prs.slice(0, 1)) {
       const status = prAppearance(pr, t);
       badge.child(this.linkBadge(`space-pr-${w.id}-${pr.repository}-${pr.number}`, w, {
-        repo: pr.repository, number: pr.number, pr: true, title: pr.title, label: status.label,
+        provider: pr.provider, identity: pr.identity, repo: pr.repository, number: pr.number, pr: true, title: pr.title, label: status.label,
         url: pr.url || `https://github.com/${pr.repository}/pull/${pr.number}`, color: status.color, icon: status.icon, compact,
       }));
     }

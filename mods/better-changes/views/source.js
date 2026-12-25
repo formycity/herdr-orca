@@ -6,7 +6,7 @@ import { pathKey, python } from "../portable.js";
 import { TextButton, TextBox, Message, Icon, SplitButton, Menu, MenuOption, MenuDivider } from "./ui.js";
 
 const reviewName = s => s?.provider === "GitLab" ? "MR" : "PR";
-const webPath = s => s.server + "/" + s.repo + (s.provider === "GitLab" ? "/-" : "");
+const webPath = s => s.server + "/" + s.repo + (["GitLab", "CNB"].includes(s.provider) ? "/-" : "");
 
 const progress = {
   fetch: "正在获取…", push: "正在推送…", pull: "正在拉取…", sync: "正在同步…",
@@ -44,7 +44,6 @@ export const sourceMethods = {
       data.provider = f.kind;
     }
     if (action === "accept") Object.assign(data, { number: this.pr.number, base: this.pr.baseRefName });
-    if (action === "newIssue") Object.assign(data, { title: this.issueForm.title.value(), body: this.issueForm.body.value() });
     this.reviewRevision = (this.reviewRevision || 0) + 1;
     this.busy = true;
     this.note = this.feedback = this.confirmReview = null;
@@ -64,8 +63,6 @@ export const sourceMethods = {
           this.showReview = true;
           if (result.pr.state !== "MERGED") this.feedback = "合并状态待确认，请刷新";
         }
-        if (action === "newIssue") this.issueForm = this.issueList = null;
-        if (result.issues) this.issueList = result.issues;
         if (result.status) this.feedback = result.status;
       } catch (e) {
         if (this.isCurrent(context)) this.note = e.message;
@@ -86,15 +83,17 @@ export const sourceMethods = {
       if (!this.busy && this.isCurrent(this.context)) { fn(cx); cx.notify(); }
     }});
     const action = (id, label) => button("platform-" + id, label, cx => this.platformAction(id, cx));
-    const title = f ? "Git 托管平台" : this.issueList ? "议题" : reviewName(s) + " #" + pr.number;
+    const title = f ? "Git 托管平台" : reviewName(s) + " #" + pr.number;
     const panel = v_flex().id("platform-panel").flex_1().min_h(0).overflow_y_scrollbar()
       .p(10).gap(10).text_size(13).text_color(theme().foreground)
       .child(row().child(button("platform-back", "‹ 变更", () => {
-        this.platformForm = this.issueForm = this.issueList = this.showReview = this.confirmReview = this.note = this.feedback = null;
+        this.platformForm = this.showReview = this.confirmReview = this.note = this.feedback = null;
       })).child(stretch()).child(title));
     if (f) {
       panel.child(row().child("GitHub").child(stretch()).child("github.com · gh")
         .child(action("githubTest", "测试连接")));
+      panel.child(row().child("腾讯 CNB").child(stretch()).child("cnb.cool · cnb")
+        .child(action("cnbTest", "测试 CLI")));
       for (const [server, instance] of Object.entries(f.instances)) {
         panel.child(row().child(stretch().tooltip(server).child(instance.provider + " · " + instance.login))
           .child(button("choose-" + server, "管理", () => {
@@ -102,32 +101,18 @@ export const sourceMethods = {
           }))).child(div().truncate().tooltip(server).child(server));
       }
       const choices = row();
-      for (const kind of ["GitLab", "Gitea", "Gitee"])
+      for (const kind of ["GitLab", "Gitea", "Gitee", "CNB"])
         choices.child(button("type-" + kind, kind, () => {
           f.kind = kind;
-          if (kind === "Gitee") f.server.set_value("https://gitee.com");
-          else if (f.server.value() === "https://gitee.com") f.server.set_value("");
+          if (kind === "CNB") f.server.set_value("https://cnb.cool");
+          else if (kind === "Gitee") f.server.set_value("https://gitee.com");
+          else if (["https://gitee.com", "https://cnb.cool"].includes(f.server.value())) f.server.set_value("");
         }, f.kind === kind));
       panel.child("添加或更新实例").child(choices)
         .child(TextBox({ id: "server-url", label: "服务器地址", state: f.server, height: 44 }))
         .child(action("connect", "从剪贴板读取令牌并连接"));
       if (f.instances[f.server.value().trim().replace(/\/+$/, "")]?.provider === f.kind)
         panel.child(row().child(action("test", "测试连接")).child(stretch()).child(action("disconnect", "移除授权")));
-    } else if (this.issueList) {
-      if (this.issueForm) {
-        panel.child(TextBox({ id: "issue-title", label: "标题", state: this.issueForm.title, height: 42 }))
-          .child(TextBox({ id: "issue-body", label: "描述", state: this.issueForm.body, height: 160 }))
-          .child(action("newIssue", "创建议题"));
-      } else {
-        panel.child(row().child(button("new-issue", "新建议题", () => {
-          this.issueForm = { title: field("标题", 1), body: field("描述", 6) };
-        })).child(stretch()).child(action("issues", "刷新")));
-        if (!this.issueList.length) panel.child("暂无待处理议题");
-        for (const item of this.issueList)
-          panel.child(div().id("issue-" + item.number).cursor_pointer().whitespace_normal()
-            .on_click((_e, cx) => cx.open_url(webPath(s) + "/issues/" + item.number))
-            .child("#" + item.number + "  " + item.title));
-      }
     } else {
       const merged = pr.state === "MERGED";
       panel.child(div().whitespace_normal().child(pr.title))
@@ -152,7 +137,7 @@ export const sourceMethods = {
 
   clearSource() {
     this.nextHostedCheck = 0;
-    this.issueList = this.issueForm = this.showReview = this.confirmReview = null;
+    this.showReview = this.confirmReview = null;
     this.scopeOpen = this.filterOpen = false;
     this.fileFilter?.set_value("");
     this.scope = "all";
@@ -349,8 +334,14 @@ export const sourceMethods = {
     const box = v_flex().px(12).py(7).gap(3).text_size(13).text_color(t.foreground).child(branch);
     box.child(row().child(TextButton({ id: "hosting", label: (s.provider || "托管平台") + "  ▾",
       onClick: cx => this.platformAction("instances", cx) }))
-      .when(!!s.repo && s.provider !== "GitHub", el => el.child(TextButton({ id: "forge-issues", label: "议题",
-        onClick: cx => this.platformAction("issues", cx) }))).child(stretch())
+      .when(!!s.repo, el => el.child(TextButton({ id: "forge-issues", label: "议题",
+        onClick: () => {
+          if (!this.isCurrent(this.context)) return;
+          const props = s.provider === "GitHub" ? {} : { issue: {
+            folder: this.root, provider: s.provider, identity: s.identity, pr: false,
+          } };
+          openOverlay({ mod: "issues", kind: "dialog", width: 0.92, height: 0.9, props });
+        } }))).child(stretch())
       .when(!!s.server, el => el.child(div().truncate().text_size(11).text_color(t.dim).child(s.server.replace(/^https?:\/\//, "")))));
     if (s.remote) {
       const target = s.remote + "/" + base;

@@ -25,3 +25,13 @@ def lock_file(f):
         import fcntl
         fcntl.flock(f, fcntl.LOCK_EX)
 `;
+
+// 每次从当前仓库重新解析平台。调用方不传令牌或 API 地址。
+export async function hostingRequest(exec, home, cwd, data) {
+  const result = await exec(python, ["-B", home + "/mods/better-changes/source_control.py", JSON.stringify(data)],
+    { cwd, timeout: 60000 });
+  if (result.code !== 0) throw new Error(result.stderr || "无法读取仓库");
+  const response = JSON.parse(result.stdout);
+  if (response.error) throw new Error(response.error);
+  return response;
+}

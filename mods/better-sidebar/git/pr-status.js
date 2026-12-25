@@ -1,3 +1,4 @@
+import { hostingRequest } from "../portable.js";
 // Read-only PR discovery for each [machine, checkout]. This observer is separate
 // from space rendering so frequent redraws never launch Git or GitHub commands.
 import { exec, appHome, setShared } from "herdr";
@@ -31,9 +32,9 @@ const BRANCH_NUMBER = /(?:^|\/)(?:issue-|gh-)?(\d+)(?=$|[-_/])/;
 
 /** Terminal PR states win over draft/CI flags left over from when it was open. */
 export function prAppearance(pr, colors) {
-  if (pr.state === "MERGED") return { icon: "merged", color: colors.ansi5, label: "Merged" };
-  if (pr.state === "CLOSED") return { icon: "closed", color: colors.ansi1, label: "Closed" };
-  if (pr.isDraft) return { icon: "draft", color: colors.dim, label: "Draft" };
+  if (pr.state === "MERGED") return { icon: "merged", color: colors.ansi5, label: "已合并" };
+  if (pr.state === "CLOSED") return { icon: "closed", color: colors.ansi1, label: "已关闭" };
+  if (pr.isDraft) return { icon: "draft", color: colors.dim, label: "草稿" };
   const failed = (pr.statusCheckRollup ?? []).some((check) =>
     ["FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(
       String(check.conclusion || check.state || check.status).toUpperCase(),
@@ -42,7 +43,7 @@ export function prAppearance(pr, colors) {
   return {
     icon: "pull-request",
     color: failed ? colors.ansi1 : colors.ansi2,
-    label: failed ? "Checks failed" : "Open",
+    label: failed ? "检查失败" : "待合并",
   };
 }
 
@@ -85,7 +86,7 @@ export class PRStatusObserver {
     const open = {}, merged = {};
     for (const { prs } of this.entries.values()) {
       for (const pr of prs ?? []) {
-        if (!pr.repository || pr.headRepository?.nameWithOwner?.toLowerCase() !== pr.repository.toLowerCase()) continue;
+        if (pr.provider || !pr.repository || pr.headRepository?.nameWithOwner?.toLowerCase() !== pr.repository.toLowerCase()) continue;
         const key = pr.repository.toLowerCase() + ":" + pr.headRefName;
         if (pr.state === "OPEN") open[key] = pr.number;
         if (pr.state === "MERGED" && pr.headRefOid) merged[key + ":" + pr.headRefOid] = pr.number;
@@ -188,6 +189,7 @@ export class PRStatusObserver {
       let ok = true;
       try {
         const { prs, issue, branch } = await this.lookup(place, null, true);
+        if (this.places.get(key)?.branch !== branch) { done?.(null, false); return; }
         this.entries.set(key, { prs, issue, branch, updated: Date.now() });
         this.checked.set(key, { at: Date.now(), branch });
       } catch { ok = false; }
@@ -214,6 +216,10 @@ export class PRStatusObserver {
       throw new Error("Cannot read checkout branch");
     }
     const branch = head.stdout.trim();
+    if (!place.machine) {
+      const status = await hostingRequest(exec, appHome(), place.folder, { action: "badge" });
+      if (status.prs) return { ...status, issue: null };
+    }
     const repositories = await this.repositories(git);
     // Same branch, nothing changed on GitHub, and not yet due: keep what's shown.
     const fresh = force || (await this.repoChanged(repositories));

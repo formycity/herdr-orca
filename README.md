@@ -55,7 +55,17 @@
 
 每个实例保存一个账号。macOS 使用 Git 的 osxkeychain，Windows 需要 Git Credential Manager。配置与令牌不随插件包迁移，换机请重新授权。Git 推拉继续使用原来的 SSH 或 HTTPS 凭据。HTTPS 匹配域名、端口和路径前缀，SSH 按域名匹配唯一实例，重名时请使用 HTTPS。GitLab 支持多级群组。抓取和推送地址不一致时不启用平台操作。
 
-GitLab 和 Gitea 合并时会提交预期的源分支 SHA。Gitee 在提交合并请求前重新读取源分支，服务端不保证锁定该 SHA。Gitea 的草稿采用 WIP 标题前缀。新平台的议题和合并入口在右侧「变更」内，原有独立 Issues 窗口及左侧 PR 徽标仍用于 GitHub。
+GitLab 和 Gitea 合并时会提交预期的源分支 SHA。Gitee 和 CNB 在合并前重新读取源分支，服务端不保证锁定该 SHA。Gitea 和 CNB 的草稿采用 WIP 标题前缀。合并操作从右侧「变更」发起。
+
+### 腾讯 CNB
+
+安装官方 `@cnbcool/cnb-cli`，执行 `cnb login` 后再安装插件。已登录的机器可直接在「托管平台」点击「测试 CLI」。安装程序记录本机命令路径，更新 Node 或 CLI 安装位置后可以重新运行安装程序。插件通过 CLI 的 JSON 输出读取数据，不读取 CLI 凭据文件。也可手动绑定 `https://cnb.cool` 的访问令牌，绑定后优先使用该令牌调用 [CNB OpenAPI](https://api.cnb.cool/)。移除手动授权后恢复使用 CLI。
+
+### 左侧徽标和独立议题窗口
+
+- 本地工作区按远端、当前分支和提交匹配 PR 或 MR。点击左侧徽标查看详情，按住 Cmd 或 Ctrl 点击可在浏览器打开。已合并、已关闭记录只匹配相同的提交，删除操作仍要重新检查。
+- 点击右侧「变更」里的「议题」或运行 `herdr-app do mod.open --name issues`。GitLab、Gitea、Gitee 和 CNB 跟随当前本地仓库，可分页浏览、按本页标题或编号筛选、打开详情和评论、创建或关闭议题并重新打开。GitHub 保留原来的仓库选择和 Projects 视图。
+- 仅 GitHub 继续支持通过远程机器读取徽标。其他平台需要在本机检出仓库。
 
 ## 合并与删除工作区
 

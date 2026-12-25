@@ -58,11 +58,11 @@ export class Card {
     });
   }
 
-  view(repo, number, pr) {
+  view(repo, number, pr, provider, identity) {
     const p = props();
     closeOverlay(p.overlay);
     openOverlay({ mod: "issues", kind: "dialog", width: 0.86, height: 0.9, props: { issue: {
-      repo, number, on: null, pr, folder: p.folder, machine: p.machine } } });
+      provider, identity, repo, number, on: null, pr, folder: p.folder, machine: p.machine } } });
   }
 
   copy(text) {
@@ -87,20 +87,20 @@ export class Card {
   }
 
   // A PR or issue: the row opens it in the viewer; copy and GitHub sit on the right.
-  item(t, { id, icon, color, state, title, repo, number, url, pr }) {
+  item(t, { id, icon, color, state, title, repo, number, url, pr, provider, identity }) {
     return h_flex().id(id).px(8).py(6).gap(9).items_start().rounded(RADIUS.row).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
-      .on_click((_e, cx) => { cx.stop_propagation(); this.view(repo, number, pr); })
+      .on_click((_e, cx) => { cx.stop_propagation(); this.view(repo, number, pr, provider, identity); })
       .child(div().pt(1).child(Icon(icon, 14).text_color(color)))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().text_size(TEXT.menu).text_color(t.foreground).child(title))
         .child(h_flex().gap(5).items_center().text_size(TEXT.caption).text_color(t.dim)
-          .child(div().flex_none().child(`#${number}`))
+          .child(div().flex_none().child((provider === "GitLab" ? "!" : "#") + number))
           .child(div().flex_none().text_color(color).child(state))
           .child(div().min_w(0).truncate().child(repo))))
       .child(h_flex().flex_none().gap(1)
-        .child(this.button(`${id}-copy`, "copy", "Copy link", t, () => this.copy(url)))
-        .child(this.button(`${id}-open`, "external", "Open on GitHub", t, (cx) => cx.open_url(url))));
+        .child(this.button(`${id}-copy`, "copy", "复制链接", t, () => this.copy(url)))
+        .child(this.button(`${id}-open`, "external", "在浏览器打开", t, (cx) => cx.open_url(url))));
   }
 
   // The note's lines; a click edits it.
@@ -143,11 +143,11 @@ export class Card {
     const sections = [];
     const space = spaces().find((s) => s.id === p.space), note = noteOf(space);
     if (note) sections.push([this.label(t, "Note"), this.note(t, space, note)]);
-    if (prs.length) sections.push([this.label(t, prs.length > 1 ? `Pull requests · ${prs.length}` : "Pull request"),
+    if (prs.length) sections.push([this.label(t, prs.length > 1 ? `合并请求 · ${prs.length}` : "合并请求"),
       ...prs.map((pr) => {
         const look = prAppearance(pr, t);
         return this.item(t, { id: `card-pr-${pr.number}`, icon: look.icon, color: look.color, state: look.label, title: pr.title,
-          repo: pr.repository, number: pr.number, pr: true, url: pr.url || `https://github.com/${pr.repository}/pull/${pr.number}` });
+          provider: pr.provider, identity: pr.identity, repo: pr.repository, number: pr.number, pr: true, url: pr.url || `https://github.com/${pr.repository}/pull/${pr.number}` });
       })]);
     if (issue) {
       const open = issue.state === "OPEN";
@@ -162,8 +162,8 @@ export class Card {
       // How fresh this is: refreshing, couldn't refresh, or when GitHub last answered.
       .when(prs.length > 0 || Boolean(issue), (el) => el.child(h_flex().px(8).pt(4).pb(2).gap(6).items_center()
         .text_size(TEXT.caption).text_color(failed ? t.ansi3 : t.dim)
-        .when(refreshing, (row) => row.child(Icon("spinner", 11).spin(900)).child("Refreshing from GitHub…"))
-        .when(!refreshing && failed, (row) => row.child(`Couldn't reach GitHub${updated ? ` · from ${ago(updated)}` : ""}`))
+        .when(refreshing, (row) => row.child(Icon("spinner", 11).spin(900)).child("刷新中…"))
+        .when(!refreshing && failed, (row) => row.child(`连接失败${updated ? ` · from ${ago(updated)}` : ""}`))
         .when(!refreshing && !failed && Boolean(updated), (row) => row.child(`Updated ${ago(updated)}`))));
   }
 }

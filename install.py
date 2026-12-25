@@ -11,7 +11,7 @@ from datetime import datetime
 
 ROOT = Path(__file__).resolve().parent
 SCOPE = "layout:orca"
-BUNDLES = ("my-worktree", "better-changes", "better-sidebar", "new-project", "new-worktree", "project-settings")
+BUNDLES = ("issues", "my-worktree", "better-changes", "better-sidebar", "new-project", "new-worktree", "project-settings")
 
 
 def profile():
@@ -30,7 +30,21 @@ def runtime():
         '"__BASH__"', json.dumps(bash)).encode()
 
 
+def cnb_command():
+    cli = shutil.which("cnb")
+    if not cli:
+        return []
+    path = Path(cli).resolve()
+    if path.suffix.lower() in (".cmd", ".bat"):
+        path = path.parent / "node_modules/@cnbcool/cnb-cli/bin/cnb.js"
+    if path.suffix == ".js":
+        node = shutil.which("node")
+        return [str(Path(node).resolve()), str(path)] if node and path.is_file() else []
+    return [str(path)]
+
+
 def payload(home, mac):
+    yield "mods/better-changes/cnb-runtime.json", json.dumps(cnb_command()).encode()
     bridge = runtime()
     for mod in BUNDLES:
         yield f"mods/{mod}/portable.js", bridge

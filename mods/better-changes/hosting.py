@@ -1,4 +1,5 @@
 """按实例匹配远端。配置仅含公开地址和账号名，令牌交给系统凭据管理器。"""
+import cnb_cli
 import hashlib
 import json
 import os
@@ -10,7 +11,7 @@ import tempfile
 from urllib import error, parse, request
 
 CONFIG = Path(__file__).resolve().parents[2] / "data" / "better-changes" / "hosting.json"
-PUBLIC = {"https://gitlab.com": "GitLab", "https://gitee.com": "Gitee"}
+PUBLIC = {"https://cnb.cool": "CNB", "https://gitlab.com": "GitLab", "https://gitee.com": "Gitee"}
 
 
 def instances():
@@ -60,7 +61,7 @@ def detect(url):
         if prefix and not path.startswith(prefix + "/") and not ssh:
             continue
         repo = path if ssh else path.removeprefix(prefix + "/")
-        if repo.count("/") >= 1 and (kind == "GitLab" or repo.count("/") == 1):
+        if repo.count("/") >= 1 and (kind in ("GitLab", "CNB") or repo.count("/") == 1):
             matches.append(dict(provider=kind, server=server, repo=repo))
     if matches and not ssh:
         return max(matches, key=lambda m: len(m["server"]))
@@ -93,7 +94,9 @@ def clipboard():
 def configure(q):
     saved = instances()
     server, kind = endpoint(q["server"]), q["provider"]
-    if kind not in ("GitLab", "Gitea", "Gitee") or PUBLIC.get(server, kind) != kind or parse.urlsplit(server).hostname == "github.com":
+    if kind == "CNB" and server != "https://cnb.cool":
+        raise ValueError("腾讯 CNB 请使用 https://cnb.cool")
+    if kind not in ("GitLab", "Gitea", "Gitee", "CNB") or PUBLIC.get(server, kind) != kind or parse.urlsplit(server).hostname == "github.com":
         raise ValueError("平台类型与地址不匹配")
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
     if q["action"] == "disconnect":
@@ -107,7 +110,7 @@ def configure(q):
         token = clipboard() if q["action"] == "connect" else credential(server, kind)
         api = Forge(dict(server=server, provider=kind, repo=""), token)
         user = api.call("/user")
-        login = user.get("username" if api.lab else "login")
+        login = user.get("username" if api.lab or api.cnb else "login")
         if not login:
             raise ValueError("无法确认账号，请检查平台与令牌")
         if q["action"] == "test":
@@ -129,21 +132,31 @@ class Forge:
     def __init__(self, state, token=None):
         self.server, self.kind, self.repo = state["server"], state["provider"], state["repo"]
         self.lab = self.kind == "GitLab"
+        self.cnb = self.kind == "CNB"
         self.tea = self.kind == "Gitea"
-        if token is None:
-            if instances().get(self.server, {}).get("provider") != self.kind:
+        bound = instances().get(self.server, {}).get("provider") == self.kind
+        self.cli = self.cnb and token is None and not bound
+        if token is None and not self.cli:
+            if not bound:
                 raise ValueError("请先在「托管平台」中连接 " + self.kind)
             token = credential(self.server, self.kind)
-        if not token:
+        if not token and not self.cli:
             raise ValueError("请重新授权 " + self.kind)
+        token = token or ""
         self.headers = ({"PRIVATE-TOKEN": token} if self.lab else
                         {"Authorization": ("token " if self.tea else "Bearer ") + token})
         self.api = self.server + ("/api/v4" if self.lab else "/api/v1" if self.tea else "/api/v5")
         self.project = ("/projects/" + parse.quote(self.repo, safe="") if self.lab
                         else "/repos/" + parse.quote(self.repo))
+        if self.cnb:
+            self.api = "https://api.cnb.cool"
+            self.project = "/" + parse.quote(self.repo) + "/-"
+        self.web = self.server + "/" + parse.quote(self.repo) + ("/-" if self.lab or self.cnb else "")
         self.reviews = self.project + ("/merge_requests" if self.lab else "/pulls")
 
     def call(self, path, method="GET", data=None):
+        if self.cli:
+            return cnb_cli.call(self.repo, self.project, path, method, data)
         body = json.dumps(data).encode() if data is not None else None
         req = request.Request(self.api + path, body, {**self.headers, "Content-Type": "application/json"}, method=method)
         try:
@@ -165,20 +178,27 @@ class Forge:
             source, target = head.get("repo") or {}, baseinfo.get("repo") or {}
             same = bool(source.get("id")) and source["id"] == target.get("id")
             number, branch, base, sha = item["number"], head["ref"], baseinfo["ref"], head.get("sha")
+        if self.cnb:
+            branch = branch.removeprefix("refs/heads/")
+            base = base.removeprefix("refs/heads/")
         title = item["title"]
-        merged = item.get("merged") is True or item["state"] == "merged"
+        merged = item.get("is_merged") is True or item.get("merged") is True or item["state"] == "merged"
         return dict(number=int(number), title=title, body=item.get("description" if self.lab else "body") or "",
                     state="MERGED" if merged else "OPEN" if item["state"] in ("open", "opened") else "CLOSED",
                     headRefName=branch, headRefOid=sha, baseRefName=base, isCrossRepository=not same,
-                    isDraft=bool(item.get("draft") or item.get("work_in_progress") or re.match(r"^(draft|wip):", title, re.I)))
+                    isDraft=bool(item.get("is_wip") or item.get("draft") or item.get("work_in_progress") or re.match(r"^(draft|wip):", title, re.I)))
 
-    def lookup(self, s):
-        params = {"state": "all", "limit" if self.tea else "per_page": 50}
+    def paging(self, page, size):
+        key = "page_size" if self.cnb else "limit" if self.tea else "per_page"
+        return {"page": page, key: size}
+
+    def lookup(self, s, include_closed=False):
+        params = {"state": "all", **self.paging(1, 50)}
         if self.lab:
             params.update(source_branch=s["target"], scope="all")
-        elif not self.tea:
+        elif not self.tea and not self.cnb:
             params["head"] = self.repo.split("/")[0] + ":" + s["target"]
-        merged = None
+        merged = closed = None
         for page in range(1, 21):
             items = self.call(self.reviews + "?" + parse.urlencode(dict(params, page=page)))
             for raw in items:
@@ -189,13 +209,17 @@ class Forge:
                     return pr
                 if pr["state"] == "MERGED" and pr["headRefOid"] == s["head"]:
                     merged = pr
+                if include_closed and pr["state"] == "CLOSED" and pr["headRefOid"] == s["head"]:
+                    closed = pr
             if not items or (not self.tea and len(items) < 50):
-                return merged
+                return merged or closed
         raise ValueError("请求过多，无法确认当前分支的合并状态")
 
     def create(self, s, q, base):
         data = (dict(source_branch=s["target"], target_branch=base, description=q["body"]) if self.lab
                 else dict(head=s["target"], base=base, body=q["body"]))
+        if self.cnb:
+            data["head_repo"] = self.repo
         data["title"] = q["title"].strip()
         if self.kind == "Gitee":
             data.update(draft=q["draft"], prune_source_branch=False)
@@ -214,6 +238,8 @@ class Forge:
                 else dict(sha=s["head"]))
         if self.kind == "Gitee":
             data = dict(merge_method="merge", prune_source_branch=False)
+        if self.cnb:
+            data = dict(merge_style="merge", force=False)
         self.call(path + "/merge", "POST" if self.tea else "PUT", data)
         return self.normalize(self.call(path))
 
@@ -225,7 +251,64 @@ class Forge:
             path = "/repos/" + parse.quote(owner) + "/issues"
         self.call(path, "POST", data)
 
+    def link(self, pr, number):
+        kind = ("merge_requests" if self.lab else "pulls") if pr else "issues"
+        return f"{self.web}/{kind}/{number}"
+
+    def issue(self, item):
+        return dict(number=item["iid" if self.lab else "number"], title=item["title"],
+                    body=item.get("description" if self.lab else "body") or "",
+                    state="OPEN" if item["state"] in ("open", "opened", "progressing") else "CLOSED")
+
+    def board(self, pr, closed, page, size=30, merged=False):
+        params = self.paging(max(1, int(page)), size)
+        params["state"] = "closed" if closed else "opened" if self.lab else "open"
+        if self.lab:
+            if pr and merged:
+                params["state"] = "merged"
+            params["scope"] = "all"
+        if self.tea and not pr:
+            params["type"] = "issues"
+        path = self.reviews if pr else self.project + "/issues"
+        rows = self.call(path + "?" + parse.urlencode(params))
+        return [self.normalize(r) if pr else self.issue(r) for r in rows if pr or not r.get("pull_request")]
+
     def issues(self):
-        query = "state=opened&per_page=50" if self.lab else "state=open&type=issues&limit=50&per_page=50"
-        return [dict(number=i["iid" if self.lab else "number"], title=i["title"])
-                for i in self.call(self.project + "/issues?" + query) if not i.get("pull_request")]
+        return self.board(False, False, 1, 50)
+
+    def discussion(self, q):
+        number, pr, action = str(q["number"]), q["pr"], q["action"]
+        if not re.fullmatch(r"[a-zA-Z0-9]+", number):
+            raise ValueError("无效的编号")
+        path = (self.reviews if pr else self.project + "/issues") + "/" + number
+        thread = (self.project + "/issues/" + number if pr and self.tea else path)
+        thread += "/notes" if self.lab else "/comments"
+        if action == "comment":
+            if not q["body"].strip():
+                raise ValueError("请填写评论")
+            self.call(thread, "POST", {"body": q["body"]})
+            return {"status": "已发表评论"}
+        if action == "issueState" and not pr:
+            closed = q["closed"]
+            if self.lab:
+                self.call(path, "PUT", {"state_event": "close" if closed else "reopen"})
+            elif self.kind == "Gitee":
+                owner, repo = self.repo.split("/")
+                self.call("/repos/" + parse.quote(owner) + "/issues/" + number, "PATCH",
+                          {"repo": repo, "state": "closed" if closed else "open"})
+            else:
+                self.call(path, "PATCH", {"state": "closed" if closed else "open"})
+            return {"status": "已关闭" if closed else "已重新打开"}
+        raw = self.call(path)
+        item = self.normalize(raw) if pr else self.issue(raw)
+        item["url"] = self.link(pr, number)
+        try:
+            rows = self.call(thread + "?" + parse.urlencode(self.paging(q.get("page", 1), 30)))
+            comments = []
+            for row in rows:
+                user = row.get("author") or row.get("user") or {}
+                comments.append(dict(author=user.get("username") or user.get("login") or user.get("nickname") or "",
+                                     body=row.get("body") or ""))
+            return {"item": item, "comments": comments}
+        except RuntimeError as exc:
+            return {"item": item, "comments": [], "warning": str(exc)}

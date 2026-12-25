@@ -1,3 +1,4 @@
+import { HostedIssues, hostedState } from "./hosted.js";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, focused, exec, run, theme, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
@@ -63,6 +64,11 @@ export default class Issues extends View {
   init(_props, cx) {
     const { issue, overlay, copyMenu: copying, menu, repoMenu, filterMenu } = props() ?? {};
     if (filterMenu) { this.filterMenu = { ...filterMenu, overlay }; return; }
+    if (issue?.provider) {
+      this.overlay = overlay;
+      this.hosted = new HostedIssues(this, issue.folder, issue, cx);
+      return;
+    }
     if (issue) { this.viewer = new Viewer(issue, overlay, cx); return; }
     if (copying) { this.copying = { ...copying, overlay }; return; }
     if (menu) { this.menu = { ...menu, overlay }; return; }
@@ -78,8 +84,7 @@ export default class Issues extends View {
     this.input.on("submit", (_e, cx) => this.apply(this.input.value(), cx));
     cx.spawn(async (cx) => { await icons(); this.icons = true; cx.notify(); });
     this.resolve(cx);
-    this.refreshRepos(cx);
-    this.scanLocal(cx);
+
     cx.timer.every(SYNC, (cx) => this.load(cx));
   }
 
@@ -121,6 +126,16 @@ export default class Issues extends View {
   resolve(cx) {
     const { cwd, on } = (this.last = location(this.last)), space = focused()?.space;
     cx.spawn(async (cx) => {
+      if (cwd && !on) {
+        const state = await hostedState(cwd).catch(() => null);
+        if (state?.provider && state.provider !== "GitHub") {
+          this.hosted = new HostedIssues(this, cwd, null, cx, state);
+          cx.notify();
+          return;
+        }
+      }
+      this.refreshRepos(cx);
+      this.scanLocal(cx);
       const found = cwd ? await this.repoFor(cwd, on) : null;
       if (found) { this.spaceRepos[space] = { repo: found, on }; remember("spaces", space, this.spaceRepos[space]); }
       const selected = shared("issues.selected");
@@ -292,6 +307,7 @@ export default class Issues extends View {
   // ---- render ----
 
   render(cx) {
+    if (this.hosted) return this.hosted.render();
     if (this.viewer) return this.viewer.render(cx);
     const t = theme();
     if (this.copying) return this.copyMenuView(t);
