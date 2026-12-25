@@ -61,7 +61,7 @@ export const diffMethods = {
       selected.file = file;
     }
     if (scope === "committed") {
-      selected.commit = { base: this.committed.base, name: this.committed.name };
+      selected.commit = { base: this.review.base, name: this.review.name };
       selected.file = file;
     }
     const entries = shared("better-changes.diff-tabs") ?? {};

@@ -184,12 +184,17 @@ export const sidebarMethods = {
     if (this.prForm && !this.error) return this.renderPR();
     const list = v_flex().id("changes-list").flex_1().min_h(0).overflow_y_scrollbar().p(6);
     if (this.error) return list.child(Message(this.error, true));
-    const conflicts = this.files.filter((f) => f.conflict);
-    const unstaged = this.files.filter((f) => f.unstaged && !f.conflict);
-    const staged = this.files.filter((f) => f.staged);
-    const committed = this.committed?.total ? this.committed : null;
-    if (!conflicts.length && !unstaged.length && !staged.length && !committed)
-      list.child(Message(this.loading || !this.root ? "Loading changes…" : "No changes"));
+    const query = this.filterOpen ? this.fileFilter.value().trim().toLowerCase() : "";
+    const matches = f => f.path.toLowerCase().includes(query);
+    const files = this.scope === "branch" ? [] : this.files.filter(matches);
+    const conflicts = files.filter((f) => f.conflict);
+    const unstaged = files.filter((f) => f.unstaged && !f.conflict);
+    const staged = files.filter((f) => f.staged);
+    const committed = this.scope !== "local" && this.review?.total ? this.review : null;
+    const reviewed = committed?.files.filter(matches) ?? [];
+    const count = new Set([...files, ...reviewed].map(f => f.path)).size;
+    if (!conflicts.length && !unstaged.length && !staged.length && !reviewed.length)
+      list.child(Message(this.loading || !this.root ? "Loading changes…" : query ? "No matching files" : "No changes"));
     this.groupsDrawn = 0;
     this.addGroup(list, "conflict", "Conflicts", conflicts);
     this.addGroup(list, "staged", "Staged", staged);
@@ -199,16 +204,18 @@ export const sidebarMethods = {
         list,
         "committed",
         "Committed",
-        committed.files,
-        `not on ${committed.name}`,
-        committed.total,
+        reviewed,
+        `vs ${committed.name}`,
+        query ? reviewed.length : committed.total,
       );
     const limit = this.settings.limits.files;
     if (this.total > limit)
       list.child(Message(`Showing the first ${limit.toLocaleString()} changed files.`));
     return v_flex().id("changes").flex_1().min_h(0)
       .when(!!this.sourceState, el => el.child(this.renderBranch()))
-      .child(list).child(this.renderCommitBox());
+      .child(this.renderCommitBox())
+      .child(this.renderFileTools(count))
+      .child(list);
   },
 
   renderCommitBox() {
@@ -219,7 +226,7 @@ export const sidebarMethods = {
       .flex_none()
       .p(10)
       .gap(8)
-      .border_t(1)
+      .border_b(1)
       .border_color(t.border)
       .on_key_down((e, cx) => {
         if (this.typing && ["cmd-enter", "ctrl-enter"].includes(e.keystroke)) {
@@ -227,18 +234,19 @@ export const sidebarMethods = {
           this.commit(cx);
         }
       })
+      .when(!!this.prIntent, el => el.child(this.renderIntent()))
       .when(!!(this.note || this.merge || this.feedback || this.busy), el => el.child(this.renderStatus()))
       .when(!!this.sourceState && !!this.stagedCount, el => el.child(
         h_flex().justify_end().child(this.sourceButton("message", "✦ Generate with AI", !this.conflicts && !this.amendLoading))
       ))
-      .child(
+      .when(!!this.stagedCount || !!this.message || this.commitMode === "amend", el => el.child(
         TextBox({
           id: "commit-message",
           state: this.input,
           focused: this.typing,
           label: "Commit message",
         }),
-      )
+      ))
       .child(this.renderCommitButton())
       .when(Boolean(hint), (el) =>
         el.child(
@@ -307,13 +315,13 @@ export const sidebarMethods = {
       id: "commit-menu",
       open: this.commitMenuOpen,
       focus: this.commitMenuFocus,
-      anchor: "bottom_right",
+      anchor: "top_right",
       onOpenChange: (open, cx) => {
         this.commitMenuOpen = open;
         cx.notify();
       },
       trigger: SplitTrigger({ id: "commit-options", label: "Commit options" }),
-      children: options,
+      children: [...options, ...this.remoteOptions()],
     });
   },
 
@@ -334,7 +342,7 @@ export const sidebarMethods = {
         collapsed,
         divided: this.groupsDrawn++ > 0,
         action:
-          bulk &&
+          bulk && !this.fileFilter.value().trim() &&
           TextButton({
             id: `${bulk.action}-all`,
             icon: bulk.icon,

@@ -57,16 +57,16 @@ async function comparisonRef(git) {
 
 // The files and commits HEAD has over that ref. `previous` is the last result:
 // this runs with every status poll, and only a new commit or fetch can change it.
-export async function readCommitted(git, previous, fileLimit) {
+export async function readCommitted(git, previous, fileLimit, comparison = null) {
   try {
-    const against = await comparisonRef(git);
+    const against = comparison ?? await comparisonRef(git);
     if (!against) return null;
 
     const base = await git(["merge-base", "HEAD", against.ref]);
     const head = await git(["rev-parse", "--verify", "HEAD"]);
     if (base.code !== 0 || head.code !== 0) return null;
     const from = base.stdout.trim();
-    const key = `${from}:${head.stdout.trim()}`;
+    const key = `${against.name}:${from}:${head.stdout.trim()}`;
     if (previous?.key === key) return previous;
 
     const numstat = await git(["diff", ...NO_HELPERS, "--numstat", "-z", from, "HEAD"]);

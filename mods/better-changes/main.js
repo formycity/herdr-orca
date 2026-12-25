@@ -8,7 +8,7 @@
 // git/reads.js reads from Git, git/model.js parses its output, views/ui.js holds every look
 // but the token colours: syntax.js colours a diff's code, and Better Files has the same file.
 import { View } from "gpui-kit";
-import { TextareaState } from "gpui-base";
+import { InputState, TextareaState } from "gpui-base";
 import { props, shared, setShared, nextCommand, layout, run, notify, closeOverlay, checking } from "herdr";
 import { loadSettings, duration } from "./settings.js";
 import { followFileIcons } from "./file-icons.js";
@@ -109,6 +109,9 @@ class BetterChanges extends View {
   }
 
   initCommitBox(cx) {
+    this.scopeFocus = cx.focus_handle();
+    this.fileFilter = InputState.new({ value: "", placeholder: "Filter by file name" });
+    this.fileFilter.on("change", (_e, cx) => cx.notify());
     this.message = "";
     this.messageRevision = 0;
     this.commitMode = "commit";

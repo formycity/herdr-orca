@@ -1,8 +1,9 @@
+import { syncAction, primaryAction, actionLabel } from "../git/actions.js";
 import { div } from "gpui-kit";
-import { h_flex, v_flex, TextareaState } from "gpui-base";
+import { h_flex, v_flex, Input, TextareaState } from "gpui-base";
 import { exec, appHome, theme, openOverlay, shared, setShared } from "herdr";
 import { python } from "../portable.js";
-import { TextButton, TextBox, Message, Icon, SplitButton } from "./ui.js";
+import { TextButton, TextBox, Message, Icon, SplitButton, Menu, MenuOption, MenuDivider } from "./ui.js";
 
 const progress = {
   fetch: "Fetching…", push: "Pushing…", pull: "Pulling…", sync: "Syncing…",
@@ -25,18 +26,17 @@ function field(label, rows, value = "") {
   return input;
 }
 
-function syncAction(s) {
-  if (!s?.remote || !s.head) return null;
-  if (s.behind) return s.ahead ? "sync" : "pull";
-  return s.ahead || !s.tracked ? "push" : null;
-}
-
 const row = () => h_flex().items_center().gap(4);
 const stretch = () => div().flex_1().min_w(0).truncate();
 const labels = { push: "Push", pull: "Pull", sync: "Sync", fetch: "Fetch" };
 
 export const sourceMethods = {
   clearSource() {
+    this.scopeOpen = this.filterOpen = false;
+    this.fileFilter?.set_value("");
+    this.scope = "all";
+    this.review = null;
+    this.prIntent = false;
     this.sourceState = this.prForm = this.pr = this.merge = this.feedback = null;
   },
 
@@ -50,7 +50,10 @@ export const sourceMethods = {
         this.clearSource();
         this.note = null;
       }
-      if (last?.head !== s.head) this.merge = null;
+      if (last?.head !== s.head) {
+        this.merge = null;
+        this.feedback = null;
+      }
       this.sourceState = s.branch ? s : null;
     } catch (e) {
       if (this.isCurrent(context)) {
@@ -62,7 +65,15 @@ export const sourceMethods = {
 
   sourceAction(action, cx) {
     const { root, context, sourceState: s, prForm: form, messageRevision } = this;
-    if (!s || this.busy || this.loading || !this.isCurrent(context)) return;
+    if (!s || this.busy || !this.isCurrent(context)) return;
+    if (action === "publish") action = "push";
+    if (this.loading) {
+      if (action === "lookup") cx.timer.after(100, next => {
+        if (this.isCurrent(context) && this.sourceState?.branch === s.branch && !this.prForm)
+          this.sourceAction("lookup", next);
+      });
+      return;
+    }
     const data = { ...s, action, merge: this.merge };
     if (form) Object.assign(data, {
       base: form.base.value().trim(), title: form.title.value(), body: form.body.value(), draft: form.draft,
@@ -86,13 +97,20 @@ export const sourceMethods = {
           this.messageRevision++;
         }
         if (result.pr) {
+          this.prIntent = false;
           this.pr = result.pr;
           this.prForm = null;
           this.openPR();
         } else if (action === "lookup") {
           this.pr = null;
-          this.prForm = { base: field("Base branch", 1, s.base), title: field("Title", 1),
-                          body: field("Description", 8), draft: false };
+          if (this.total) {
+            this.prIntent = true;
+            this.scope = "local";
+            this.filterOpen = false;
+            this.fileFilter.set_value("");
+            return;
+          }
+          this.startPR(s);
         } else if (action === "description" && form === this.prForm &&
             data.base === form.base.value().trim() && data.title === form.title.value() && data.body === form.body.value()) {
           form.title.set_value(result.title);
@@ -109,6 +127,28 @@ export const sourceMethods = {
     });
   },
 
+  startPR(s) {
+    this.prIntent = false;
+    this.scope = "all";
+    this.prForm = { base: field("Base branch", 1, s.base), title: field("Title", 1),
+                    body: field("Description", 8), draft: false };
+  },
+
+  renderIntent() {
+    return row().text_size(12).text_color(theme().foreground)
+      .child(stretch().child("Prepare PR"))
+      .when(!!this.total && !!this.review?.total, el => el.child(TextButton({
+        id: "committed-only", label: "Committed only", onClick: cx => {
+          if (!this.busy && this.isCurrent(this.context)) { this.startPR(this.sourceState); cx.notify(); }
+        },
+      })))
+      .child(TextButton({ id: "cancel-intent", label: "Cancel", onClick: cx => {
+        this.prIntent = false;
+        this.scope = "all";
+        cx.notify();
+      }}));
+  },
+
   openPR() {
     openOverlay({ mod: "issues", kind: "dialog", width: 0.86, height: 0.9, props: { issue: {
       repo: this.sourceState.repo, number: this.pr.number, on: null, pr: true, folder: this.root, machine: null,
@@ -116,35 +156,82 @@ export const sourceMethods = {
   },
 
   sourceButton(action, label, enabled = true) {
-    const active = enabled && !this.busy;
+    const active = enabled && !this.busy && (!this.loading || action === "lookup");
     return TextButton({ id: "git-" + action, label,
       onClick: cx => active && this.sourceAction(action, cx),
     }).opacity(active ? 1 : 0.45);
   },
 
+  prNumber() {
+    const s = this.sourceState;
+    return this.pr?.number || shared("better-sidebar.open-prs")?.[s.repo.toLowerCase() + ":" + s.target];
+  },
+
   renderBranch() {
     const s = this.sourceState;
     const t = theme();
-    const number = this.pr?.number || shared("better-sidebar.open-prs")?.[s.repo.toLowerCase() + ":" + s.target];
-    const target = s.remote + "/" + s.target;
-    const box = v_flex().px(10).py(6).gap(4).text_size(12).text_color(t.foreground)
-      .border_b(1).border_color(t.border);
-    const branch = row().child(Icon("branch")).child(stretch().child(s.branch))
-      .child(div().text_color(t.dim).child("↑" + s.ahead + " ↓" + s.behind));
-    if (s.repo && s.head && (s.target !== s.base || number))
-      branch.child(this.sourceButton("lookup", number ? "#" + number : "Create PR"));
-    box.child(branch);
-    if (s.repo && s.target !== s.base)
-      box.child(div().truncate().text_size(11).text_color(t.dim).child("Base  " + (this.pr?.baseRefName || s.base)));
+    const number = this.prNumber();
+    const base = this.pr?.baseRefName || s.base;
+    const branch = row().gap(7).child(Icon("branch"))
+      .child(stretch().font_medium().tooltip(s.branch).child(s.branch));
+    if (s.ahead || s.behind)
+      branch.child(div().text_color(t.dim).child("↑" + s.ahead + " ↓" + s.behind));
+    if (s.repo && s.head)
+      branch.child(this.sourceButton("lookup", number ? "PR #" + number : "Create PR"));
+    const box = v_flex().px(12).py(7).gap(3).text_size(13).text_color(t.foreground).child(branch);
     if (s.remote) {
+      const target = s.remote + "/" + base;
       box.child(row().text_size(11).text_color(t.dim)
-        .child(stretch().child(target))
-        .child(this.sourceButton("fetch", "Fetch"))
-        .child(this.sourceButton("pull", "Pull", !!s.head))
-        .child(this.sourceButton("push", "Push", !!s.head && !s.behind))
-        .child(this.sourceButton("sync", "Sync", !!s.head)));
+        .child(stretch().tooltip(target).child("↳  " + target))
+        .child(this.sourceButton("fetch", "Fetch")));
     }
     return box;
+  },
+
+  remoteOptions() {
+    const s = this.sourceState;
+    if (!s?.remote || this.busy) return [];
+    const option = (action, icon, label) => MenuOption({
+      id: "remote-" + action, icon, label, onClick: cx => {
+        this.commitMenuOpen = false;
+        this.sourceAction(action, cx);
+        cx.notify();
+      },
+    });
+    const items = [MenuDivider()];
+    if (s.repo && s.head) items.push(option("lookup", "branch", this.prNumber() ? "View PR" : "Create PR"));
+    if (s.head) {
+      if (!s.behind) items.push(option("push", "push", "Push"));
+      if (s.tracked) items.push(option("pull", "pull", "Pull"));
+      items.push(option("sync", "sync", "Sync"));
+    }
+    items.push(option("fetch", "refresh", "Fetch"));
+    return items;
+  },
+
+  renderFileTools(count) {
+    const t = theme();
+    const scopes = { all: "All changes", local: "Uncommitted", branch: "Committed" };
+    const menu = Menu({
+      id: "change-scope", open: !!this.scopeOpen, focus: this.scopeFocus, anchor: "top_left",
+      onOpenChange: (open, cx) => { this.scopeOpen = open; cx.notify(); },
+      trigger: row().id("scope-trigger").cursor_pointer().child(scopes[this.scope] || scopes.all).child(Icon("chevron-down", 12)),
+      children: Object.entries(scopes).map(([key, label]) => MenuOption({
+        id: "scope-" + key, icon: key === "branch" ? "commit" : "file", label, selected: this.scope === key,
+        onClick: cx => { this.scope = key; this.scopeOpen = false; cx.notify(); },
+      })),
+    });
+    return v_flex().px(10).py(6).gap(6).text_size(12).text_color(t.foreground)
+      .child(row().child(menu).child(stretch().text_size(11).text_color(t.dim).child(count + (count === 1 ? " file" : " files")))
+        .child(TextButton({ id: "filter-files", icon: "search", label: "", active: !!this.filterOpen, onClick: cx => {
+          this.filterOpen = !this.filterOpen;
+          if (this.filterOpen) this.fileFilter.focus();
+          else this.fileFilter.set_value("");
+          cx.notify();
+        }}))
+        .child(TextButton({ id: "toggle-view", icon: this.view === "tree" ? "flat" : "tree", label: "",
+          onClick: cx => this.setView(this.view === "tree" ? "flat" : "tree", cx) })))
+      .when(!!this.filterOpen, el => el.child(Input.new(this.fileFilter).h(28).px(6).rounded(5).bg(t.raised)));
   },
 
   renderStatus() {
@@ -156,11 +243,13 @@ export const sourceMethods = {
   },
 
   sourcePrimary(menu) {
-    if (this.merge || !this.sourceState || this.commitMode === "amend" || this.stagedCount || this.conflicts) return null;
-    const action = this.total ? "stage" : syncAction(this.sourceState);
+    const s = this.sourceState;
+    const action = primaryAction(this);
     if (!action) return null;
-    return SplitButton({ id: "commit", icon: action === "stage" ? "plus" : action,
-      label: progress[this.operation] || labels[action] || "Stage Files", enabled: !this.busy && !this.loading,
+    const label = actionLabel(action, s) || (this.prNumber() ? "View PR #" + this.prNumber() : "Create PR");
+    const icons = { stage: "plus", lookup: "branch", publish: "push" };
+    return SplitButton({ id: "commit", icon: icons[action] || action,
+      label: progress[this.operation] || label, enabled: !this.busy && (!this.loading || action === "lookup"),
       onClick: cx => action === "stage" ? this.indexAction("stage", null, cx) : this.sourceAction(action, cx), menu });
   },
 
@@ -175,7 +264,8 @@ export const sourceMethods = {
       .child(row().child(TextButton({ id: "back-pr", icon: "chevron-left", label: "Changes", onClick: cx => {
         if (!this.busy) { this.prForm = this.note = this.merge = null; cx.notify(); }
       }})).child(stretch()).child("New pull request"))
-      .child(div().truncate().child(s.repo + " · " + s.target))
+      .child(div().truncate().text_color(t.dim).tooltip(s.repo).child(s.repo))
+      .child(row().child(Icon("branch")).child(stretch().tooltip(s.target).child(s.target)))
       .child("Base branch")
       .child(TextBox({ id: "pr-base", label: "Base branch", state: f.base, height: 38 }))
       .child(TextBox({ id: "pr-title", label: "Title", state: f.title, height: 48 }))
@@ -185,8 +275,8 @@ export const sourceMethods = {
         .child(stretch()).child(this.sourceButton("description", "✦ Generate with AI", !!f.base.value().trim())));
     if (this.note || this.feedback || this.merge || this.busy) panel.child(this.renderStatus());
     if (this.merge) return panel;
-    return panel.child(SplitButton({ id: "submit-pr", icon: action || "branch",
-      label: labels[action] || (f.draft ? "Create Draft PR" : "Create PR"),
+    return panel.child(SplitButton({ id: "submit-pr", icon: action === "publish" ? "push" : action || "branch",
+      label: actionLabel(action, s) || (f.draft ? "Create Draft PR" : "Create PR"),
       enabled: !this.busy && !this.loading && (!!action || valid),
       onClick: cx => this.sourceAction(action || "create", cx), menu: null }));
   },

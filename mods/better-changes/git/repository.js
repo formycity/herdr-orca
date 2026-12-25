@@ -163,6 +163,18 @@ export const gitMethods = {
     this.repo = repo;
     await this.readSource(context);
     if (!this.isCurrent(context)) return;
+    // Keep the review diff after push. History still counts against the upstream.
+    const s = this.sourceState;
+    const name = s?.remote && s.remote + "/" + (this.pr?.baseRefName || s.base);
+    const review = name && name !== committed?.name
+      ? await readCommitted(git, this.review, this.settings.limits.files, { ref: "refs/remotes/" + name, name })
+      : null;
+    if (!this.isCurrent(context)) return;
+    this.review = review || committed;
+    if (s && this.prIntent && !this.total) {
+      this.scope = "all";
+      if (s.tracked && !s.ahead && !s.behind && this.review?.total && this.tab === "changes") this.startPR(s);
+    }
     if (this.tab === "commit") this.loadCommits(cx);
   },
 

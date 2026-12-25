@@ -34,6 +34,11 @@
 
 在 orca 布局打开 Changes，选择 Changes 标签。适用于本机 Git 工作区。
 
+- 顶部显示当前分支、比较目标和 PR 入口。主按钮随状态切换，首次推送显示 Publish Branch，之后显示 Push、Pull 或 Sync 和提交数量。右侧下拉菜单包含远程操作。
+- All changes 可切换为 Uncommitted 或 Committed。放大镜按路径过滤，过滤期间隐藏批量暂存入口。推送后仍可相对目标分支查看文件差异。
+- 有本地改动时提前点击 Create PR，会先进入 Prepare PR。手动完成暂存、提交和同步后进入 PR 表单。若已有可用提交，可以选择 Committed only。已有 PR 可从 View PR 打开。
+- 主按钮行为参考 [Orca 的状态判断](https://github.com/stablyai/orca/blob/main/src/shared/source-control/decisions/source-control-primary-action-decision.ts)，在 Herdr 中独立实现。
+
 - 有改动时点击 Stage Files 或逐个暂存，填写提交信息后点击 Commit。输入框内可按 macOS 的 Cmd+Enter 或 Windows 的 Ctrl+Enter。已有的 Amend 和 Commits 入口保留。
 - ↑ 和 ↓ 依据本地保存的远端引用计算。Fetch 刷新引用，Pull 只做快进，Push 推送到所示远端的同名分支并设置跟踪。优先选用跟踪的远端，其次是 origin 或唯一远端。新任务不会直接推到继承的不同名分支。
 - Sync 先获取更新。分叉时点击 Merge & Push 才合并并推送。冲突时停止，保留现场供处理。没有强推。
@@ -53,6 +58,7 @@
 
 - 执行 `python3 tests/test_portable.py` 验证安装、回滚、路径、分支保护与英文格式。Windows 将 python3 换成 py -3。
 - 执行 `python3 -B tests/test_source_control.py` 验证本地远端同步、冲突、分支保护和模拟 PR 发布。
+- 执行 `node tests/actions.mjs` 验证主按钮状态和同步数量。
 - 执行 `node tests/paths.mjs` 验证 Windows 路径和随机命名。Node.js 仅用于开发测试。
 - 修改源码后执行安装命令。打包已提交的版本可用 `git archive --format=zip --prefix=herdr-orca/ -o Herdr-Orca-Portable.zip HEAD`。
 
