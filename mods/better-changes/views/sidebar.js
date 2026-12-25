@@ -126,6 +126,7 @@ export const sidebarMethods = {
   },
 
   refreshAll(cx) {
+    if (!this.targetCheck?.flags.checkingTarget) this.targetCheck = null;
     this.refreshReview();
     this.refresh(cx);
     if (this.tab === "commit") this.loadCommits(cx);

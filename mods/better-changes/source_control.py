@@ -13,9 +13,9 @@ import hosting
 import conflicts
 
 
-def run(*args, body=None):
+def run(*args, body=None, timeout=90):
     p = subprocess.run(args, input=body or "", capture_output=True, encoding="utf-8",
-                       errors="replace", timeout=90, env=dict(os.environ,
+                       errors="replace", timeout=timeout, env=dict(os.environ,
                        GIT_TERMINAL_PROMPT="0", GH_PROMPT_DISABLED="1", GIT_MERGE_AUTOEDIT="no"))
     if p.returncode:
         error = re.sub(r"https?://[^\s/]+@", "https://", p.stderr or p.stdout)
@@ -61,7 +61,7 @@ def snapshot():
     server = platform.get("server", "")
     repo = platform.get("repo", "")
     default = refs.get(prefix + "HEAD", ("", "", ""))[2].removeprefix(prefix)
-    base = default or next((b for b in ("main", "master", "develop") if prefix + b in refs), "main")
+    base = default or next((b for b in ("main", "master", "develop", "dev") if prefix + b in refs), "main")
     if not branch:
         head = git("rev-parse", "HEAD")
     return dict(pause=pause, projectRoot=common.replace("\\", "/").removesuffix("/.git"),
@@ -69,7 +69,8 @@ def snapshot():
                 repo=repo, server=server, provider=provider, ahead=ahead, behind=behind,
                 upstream=upstream, upstreamOid=refs[upstream][0] if upstream in refs else "",
                 baseOid=refs[prefix + base][0] if prefix + base in refs else "",
-                tracked=bool(tracking), identity=hashlib.sha256((url+"\n"+push+"\n"+server+"\n"+provider).encode()).hexdigest())
+                targetOid=tracking[0] if tracking else "", tracked=bool(tracking),
+                identity=hashlib.sha256((url+"\n"+push+"\n"+server+"\n"+provider).encode()).hexdigest())
 
 
 def validate(q):
@@ -77,6 +78,24 @@ def validate(q):
     if not s or any(q.get(k) != s[k] for k in ("head", "branch", "remote", "target", "identity")):
         raise RuntimeError("Branch or remote changed. Refresh and retry.")
     return s
+
+
+def refresh_target(s):
+    """Refresh only this branch's remote-tracking ref. Never pull or push here."""
+    remote, target = s["remote"], s["target"]
+    if not remote or not target or not s["head"] or s.get("pause"):
+        raise ValueError("当前分支不可用")
+    src = "refs/heads/" + target
+    dst = f"refs/remotes/{remote}/{target}"
+    tip = run("git", "ls-remote", "--heads", "--", remote, src, timeout=10)
+    if not tip:
+        return {"missing": True}
+    if tip.split()[0] == s["targetOid"]:
+        return {}
+    validate(s)
+    run("git", "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+        "--refmap=", "--", remote, src + ":" + dst, timeout=20)
+    return {"changed": True}
 
 
 def update(q, s):
@@ -236,6 +255,8 @@ def handle(q):
     s = validate(q)
     if s.get("pause") and action in ("pull", "sync", "push", "accept", "create"):
         raise ValueError("请先完成当前 Git 操作")
+    if action == "refreshTarget":
+        return refresh_target(s)
     if action in ("fetch", "pull", "sync", "push"):
         return update(q, s)
     if action == "message":

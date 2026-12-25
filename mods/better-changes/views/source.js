@@ -1,5 +1,5 @@
 import { ReviewConflict, launchRecovery, hasConflict } from "../conflict-ui.js";
-import { syncAction, primaryAction, actionLabel } from "../git/actions.js";
+import { syncAction, primaryAction, actionLabel, needsTargetCheck } from "../git/actions.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, TextareaState } from "gpui-base";
 import { spaces, exec, appHome, theme, openOverlay, shared, setShared } from "herdr";
@@ -148,6 +148,43 @@ export const sourceMethods = {
     this.review = null;
     this.prIntent = false;
     this.sourceState = this.prForm = this.pr = this.merge = this.feedback = null;
+    this.targetCheck = null;
+  },
+
+  // Only one remote check per local tip, never one per file event or status poll.
+  checkTarget(s, context, cx) {
+    if (!needsTargetCheck(s)) {
+      this.targetCheck = null;
+      return;
+    }
+    const key = JSON.stringify([this.root, s.remote, s.identity, s.target, s.head]);
+    if (this.targetCheck?.key === key) {
+      Object.assign(s, this.targetCheck.flags);
+      return;
+    }
+    const root = this.root;
+    const check = this.targetCheck = { key, flags: { checkingTarget: true } };
+    Object.assign(s, check.flags);
+    cx.spawn(async next => {
+      let result;
+      try {
+        result = await request(root, { ...s, action: "refreshTarget" });
+      } catch { /* Offline: keep known tracking data, never assume a missing branch. */ }
+      if (this.disposed || this.targetCheck !== check) return;
+      if (!this.isCurrent(context)) {
+        this.targetCheck = null;
+        return;
+      }
+      const unknown = result ? !!result.missing && s.tracked : !s.tracked;
+      check.flags = { checkingTarget: false, targetUnknown: unknown };
+      if (result?.changed) {
+        // The first local read can still be loading. Let follow() consume the reload once idle.
+        setShared("better-changes.reload", { root, on: null, at: Date.now() });
+      } else {
+        Object.assign(this.sourceState, check.flags);
+        next.notify();
+      }
+    });
   },
 
   async readSource(context, cx) {
@@ -171,7 +208,8 @@ export const sourceMethods = {
         if (s.pause && this.merge) this.note = null;
       }
       this.sourceState = s.branch || s.pause ? s : null;
-      if (s.tracked && s.upstream === "refs/remotes/" + s.remote + "/" + s.branch) {
+      this.checkTarget(s, context, cx);
+      if (s.tracked && (!s.upstream || s.upstream === "refs/remotes/" + s.remote + "/" + s.branch)) {
         setShared("better-changes.checkout", { root: this.root, head: s.head, branch: s.branch,
           ahead: s.ahead, behind: s.behind, at: Date.now() });
       }
@@ -190,6 +228,7 @@ export const sourceMethods = {
   sourceAction(action, cx) {
     const { root, context, sourceState: s, prForm: form, messageRevision } = this;
     if (!s || this.busy || !this.isCurrent(context)) return;
+    if (action === "checking") return;
     if (action === "publish") action = "push";
     if (this.loading) {
       if (action === "lookup") cx.timer.after(100, next => {
@@ -198,6 +237,7 @@ export const sourceMethods = {
       });
       return;
     }
+    if (action === "fetch") this.targetCheck = null;
     const data = { ...s, action, merge: this.merge };
     if (action === "message" || action === "description") {
       const choice = this.aiChoice(action);
@@ -259,7 +299,10 @@ export const sourceMethods = {
           form.body.set_value(result.body);
         }
       } catch (e) {
-        if (this.isCurrent(context)) this.note = e.message;
+        if (this.isCurrent(context)) {
+          if (action === "push") this.targetCheck = null;
+          this.note = e.message;
+        }
       } finally {
         this.busy = false;
         this.operation = null;
@@ -411,7 +454,10 @@ export const sourceMethods = {
       .child(stretch().font_medium().tooltip(s.branch).child(s.branch));
     if (s.ahead || s.behind)
       branch.child(div().text_color(t.dim).child("↑" + s.ahead + " ↓" + s.behind));
-    if (s.repo && s.head)
+    const remote = syncAction(s);
+    if (remote && this.total && !this.merge && remote !== "publish")
+      branch.child(this.sourceButton(remote, actionLabel(remote, s), remote !== "checking"));
+    else if (s.repo && s.head && (number || (s.target !== s.base && !remote)))
       branch.child(this.sourceButton("lookup", this.mergedNumber() ? "已合并 #" + number : number ? reviewName(s) + " #" + number : "创建 " + reviewName(s)));
     const box = v_flex().px(12).py(7).gap(3).text_size(13).text_color(t.foreground).child(branch);
     box.child(row().child(TextButton({ id: "hosting", label: (s.provider || "托管平台") + "  ▾",
@@ -445,8 +491,8 @@ export const sourceMethods = {
       },
     });
     const items = [MenuDivider()];
-    if (s.repo && s.head) items.push(option("lookup", "branch", this.prNumber() ? "查看 " + reviewName(s) : "创建 " + reviewName(s)));
-    if (s.remote && s.head) {
+    if (s.repo && s.head && (s.target !== s.base || this.prNumber())) items.push(option("lookup", "branch", this.prNumber() ? "查看 " + reviewName(s) : "创建 " + reviewName(s)));
+    if (s.remote && s.head && !s.checkingTarget && !s.targetUnknown) {
       if (!s.behind) items.push(option("push", "push", "推送"));
       if (s.tracked) items.push(option("pull", "pull", "拉取"));
       items.push(option("sync", "sync", "同步"));
@@ -494,7 +540,7 @@ export const sourceMethods = {
 
   sourcePrimary(menu) {
     const s = this.sourceState;
-    if (s && this.mergedNumber() && !this.total && this.commitMode !== "amend" && !this.merge) {
+    if (s && (s.linked || !syncAction(s)) && this.mergedNumber() && !this.total && this.commitMode !== "amend" && !this.merge) {
       const remove = !!this.workspaceTarget();
       return SplitButton({ id: "commit", menu, icon: remove ? "trash" : "branch",
         label: remove ? "删除工作区…" : "查看已合并 " + reviewName(s) + " #" + this.mergedNumber(),
@@ -504,9 +550,9 @@ export const sourceMethods = {
     const action = primaryAction(this);
     if (!action) return null;
     const label = actionLabel(action, s) || (this.prNumber() ? "查看 " + reviewName(s) + " #" + this.prNumber() : "创建 " + reviewName(s));
-    const icons = { stage: "plus", lookup: "branch", publish: "push" };
+    const icons = { stage: "plus", lookup: "branch", publish: "push", checking: "refresh", fetch: "refresh" };
     return SplitButton({ id: "commit", icon: icons[action] || action,
-      label: progress[this.operation] || label, enabled: !this.busy && (!this.loading || action === "lookup"),
+      label: progress[this.operation] || label, enabled: action !== "checking" && !this.busy && (!this.loading || action === "lookup"),
       onClick: cx => action === "stage" ? this.indexAction("stage", null, cx) : this.sourceAction(action, cx), menu });
   },
 
@@ -533,9 +579,9 @@ export const sourceMethods = {
           el.child(this.sourceButton("description", "✦ AI 生成", !!f.base.value().trim()))));
     if (this.note || this.feedback || this.merge || this.busy) panel.child(this.renderStatus());
     if (this.merge) return panel;
-    return panel.child(SplitButton({ id: "submit-pr", icon: action === "publish" ? "push" : action || "branch",
+    return panel.child(SplitButton({ id: "submit-pr", icon: action === "publish" ? "push" : action === "checking" || action === "fetch" ? "refresh" : action || "branch",
       label: actionLabel(action, s) || (f.draft ? "创建草稿 " + reviewName(s) : "创建 " + reviewName(s)),
-      enabled: !this.busy && !this.loading && (!!action || valid),
+      enabled: action !== "checking" && !this.busy && !this.loading && (!!action || valid),
       onClick: cx => this.sourceAction(action || "create", cx), menu: null }));
   },
 };

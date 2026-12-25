@@ -95,6 +95,40 @@ class GitFlow(unittest.TestCase):
         self.assertEqual(git("rev-parse", "origin/main"), main)
         self.assertEqual(git("rev-parse", "--abbrev-ref", "@{u}"), "origin/feat/demo")
 
+    def test_default_branch_remote_check(self):
+        git("switch", "main")
+        self.commit("local")
+        tip = git("rev-parse", "HEAD")
+        self.assertEqual(self.act("refreshTarget"), {})
+        self.assertEqual(snapshot()["ahead"], 1)
+        git("clone", self.remote, "../second")
+        git("-C", "../second", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "remote")
+        git("-C", "../second", "push", "origin", "main", "HEAD:other")
+        self.assertEqual(snapshot()["behind"], 0)
+        self.assertTrue(self.act("refreshTarget")["changed"])
+        state = snapshot()
+        self.assertEqual((state["ahead"], state["behind"]), (1, 1))
+        self.assertEqual(git("rev-parse", "HEAD"), tip)
+        self.assertEqual(git("rev-parse", "origin/main"), git("-C", "../second", "rev-parse", "HEAD"))
+        self.assertFalse(git("branch", "-r", "--list", "origin/other"))
+        self.assertFalse(git("status", "--porcelain"))
+        self.assertIn("merge", self.act("sync"))
+
+    def test_missing_tracking_ref(self):
+        self.assertTrue(self.act("refreshTarget")["missing"])
+        git("switch", "main")
+        git("branch", "-m", "dev")
+        git("push", "-u", "origin", "dev")
+        git("remote", "set-head", "origin", "dev")
+        self.commit("local")
+        git("update-ref", "-d", "refs/remotes/origin/dev")
+        self.assertFalse(snapshot()["tracked"])
+        self.assertTrue(self.act("refreshTarget")["changed"])
+        state = snapshot()
+        self.assertEqual((state["base"], state["tracked"], state["ahead"]), ("dev", True, 1))
+        self.assertEqual(git("rev-parse", "origin/dev"), git("rev-parse", "HEAD~1"))
+
     def test_stale(self):
         old = snapshot()
         git("switch", "main")
