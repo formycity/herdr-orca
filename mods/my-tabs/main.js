@@ -348,6 +348,7 @@ export default class Tabs extends View {
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar()
         .children(shown.map(item))
         .child(button("tab-new", "+", () => openOverlay({ mod: "my-new-menu", kind: "popup", width: 250, height: 543 }))
+          .bg(t.raised).text_color(t.foreground).text_size(17).font_semibold()
           .role("button").accessibility_label("新建标签页").tooltip("新建标签页").cursor_pointer()))
       .child(popupButton("automations", "自动化", "automations"))
       .child(popupButton("better-config", "插件设置", "settings"))

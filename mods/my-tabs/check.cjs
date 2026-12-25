@@ -83,6 +83,8 @@ assert.deepEqual(calls, []);
 
 const bar = tabs.render();
 assert.deepEqual(childIds(find(bar, "tab-scroll")), ["tab-new"]);
+assert.equal(find(bar, "tab-new").style.text_color, themeColors.foreground);
+assert.equal(find(bar, "tab-new").style.bg, themeColors.raised);
 assert.equal(find(bar, "nav-issues"), null);
 for (const [name, label] of [["automations", "自动化"], ["better-config", "插件设置"]]) {
   const entry = find(bar, "nav-" + name);
