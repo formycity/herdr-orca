@@ -5,19 +5,32 @@ export async function mergedBranch(target, git, reviews) {
   const defaults = await git(["for-each-ref", "--format=%(refname) %(symref)", "refs/remotes/**/HEAD"]);
   const init = await git(["config", "--get", "--default", "", "init.defaultBranch"]);
   if (!defaults.ok || !init.ok || init.out.toLowerCase() === branch.toLowerCase()) return false;
-  const refs = [];
+
   for (const line of defaults.out.split(/\r?\n/)) {
     const [name, ref] = line.split(" ");
     if (!ref) continue;
     if (ref.toLowerCase() === name.slice(0, -4).toLowerCase() + branch.toLowerCase()) return false;
-    refs.push(ref);
+
   }
   const local = await git(["symbolic-ref", "-q", "HEAD"]);
   if (local.ok && local.out === "refs/heads/" + branch) return false;
-  if (local.ok && !refs.length && ["main", "master", init.out].includes(local.out.slice(11))) refs.push(local.out);
-  for (const ref of refs) {
-    if ((await git(["merge-base", "--is-ancestor", head, ref])).ok) return true;
+  // Cached remote HEAD can be stale after a reset. Only trust a live
+  // default-branch tip, never the feature branch's own tracking ref.
+  const remotes = await git(["remote"]);
+  if (!remotes.ok) return false;
+  const names = remotes.out.split(/\r?\n/).filter(Boolean);
+  let base;
+  if (names.length) {
+    const remote = names.includes("origin") ? "origin" : names.length === 1 ? names[0] : null;
+    if (!remote) return false;
+    const result = await git(["-c", "credential.interactive=false", "ls-remote", "--symref", "--", remote, "HEAD"]);
+    const match = result.ok && /^ref: refs\/heads\/(.+)\tHEAD\r?\n([a-f0-9]{40,64})\tHEAD$/i.exec(result.out);
+    if (!match || match[1].toLowerCase() === branch.toLowerCase()) return false;
+    base = match[2];
+  } else if (local.ok && ["main", "master", init.out].includes(local.out.slice(11))) {
+    base = local.out;
   }
+  if (base && (await git(["merge-base", "--is-ancestor", head, base])).ok) return true;
   const prs = await reviews();
   return prs.some(pr => pr.state === "MERGED" && pr.isCrossRepository === false &&
     pr.headRefName === branch && pr.headRefOid === head);
