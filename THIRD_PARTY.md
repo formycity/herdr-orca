@@ -10,4 +10,8 @@
 
 munza/herdr-mods' license and NOTICE are kept, unmodified, in `licenses/`.
 
-本地版本包含 [Better Changes 与 Better Config](https://github.com/munza/herdr-mods/tree/35425e6)，分别为 2.7.0 和 0.4.0。Better Changes 的 place 已设为 none，由布局控制面板位置。自动化功能另需 [herdr-automations](https://github.com/ybbapp/herdr-automations)。
+本版本包含 Tawsif Aqib（munza）开发的 [Better Changes 与 Better Config](https://github.com/munza/herdr-mods/tree/35425e6)，分别为 2.7.0 和 0.4.0。Better Changes 经修改后由布局控制面板位置，并集成了本项目的 Git 操作。
+
+自动化功能另需安装 [ybbapp/herdr-automations](https://github.com/ybbapp/herdr-automations)，该项目派生自 [DnzzL/herdr-automations](https://github.com/DnzzL/herdr-automations)（MIT）。
+
+多个插件使用了 [Lucide](https://github.com/lucide-icons/lucide) 图标（ISC）。

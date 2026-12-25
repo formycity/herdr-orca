@@ -19,5 +19,9 @@ jmalicki/herdr-mod-ai-usage (MIT) does; no code is copied from it.
 mods/file-icons bundles icons from the Material Icon Theme (MIT). Its notices
 are in that folder.
 
-本地定制版本加入项目分组、自动创建 worktree、Codex 英文分支命名、跨平台路径和安装工具。
+原始项目 https://github.com/VladTemp27/herdr-orca
+直接上游 https://github.com/ybbapp/herdr-orca/tree/976f6a7442385b34708afb03c5046cd9e410e57e
+
+formycity/herdr-orca 在上述版本基础上修改了项目分组、worktree 创建流程和 Git 刷新逻辑，
+增加了 Codex 英文分支命名、中文 Git 面板、多平台代码评审和跨平台安装工具。
 新增 Better Changes 与 Better Config，来源及许可见 THIRD_PARTY.md。

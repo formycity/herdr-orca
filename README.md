@@ -1,6 +1,12 @@
 # Herdr Orca
 
+> **项目来源**　原作是 [VladTemp27/herdr-orca](https://github.com/VladTemp27/herdr-orca)（Orca for Herdr）。本项目基于其分支 [ybbapp/herdr-orca](https://github.com/ybbapp/herdr-orca) 的 [`976f6a7`](https://github.com/ybbapp/herdr-orca/commit/976f6a7442385b34708afb03c5046cd9e410e57e) 继续开发，由 [formycity](https://github.com/formycity) 独立维护。感谢两个上游项目的作者和贡献者。
+
 一套可迁移的 Herdr 桌面插件和布局，包含 24 个 mod。按仓库管理 Git worktree，点击项目旁的 `+` 打开弹窗，确认后创建随机英文分支，收到首条任务后由 Codex 生成英文分支名。目录保持原名。
+
+本版本在上游布局和插件的基础上，增加了中文 Git 操作、多平台 PR / MR 支持、跨平台安装脚本和工作区资源清理。交互设计参考 [Orca](https://github.com/stablyai/orca)。
+
+[Apache-2.0 许可证](LICENSE) · [版权声明](NOTICE) · [第三方组件与致谢](THIRD_PARTY.md)
 
 ## 在新电脑安装
 
@@ -84,7 +90,7 @@ GitLab 和 Gitea 合并时会提交预期的源分支 SHA。Gitee 和 CNB 在合
 
 ## 开发和验证
 
-基于 [ybbapp/herdr-orca](https://github.com/ybbapp/herdr-orca/tree/976f6a7442385b34708afb03c5046cd9e410e57e) 的本地定制，已包含 Better Changes 和 Better Config。上游说明见 [RECIPE.md](RECIPE.md)，安装步骤以本文为准。许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+本仓库已包含 Better Changes 和 Better Config。上游的布局设计见 [RECIPE.md](RECIPE.md)，安装步骤以本文为准。
 
 - 执行 `python3 tests/test_portable.py` 验证安装、回滚、路径、分支保护与英文格式。Windows 将 python3 换成 py -3。
 - 执行 `python3 -B tests/test_source_control.py` 验证本地远端同步、冲突、分支保护和模拟 PR 发布。
