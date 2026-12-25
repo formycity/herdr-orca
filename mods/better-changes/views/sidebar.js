@@ -181,6 +181,7 @@ export const sidebarMethods = {
   },
 
   renderChanges() {
+    if (this.sourceState && (this.platformForm || this.issueList || (this.showReview && this.pr))) return this.renderPlatform();
     if (this.prForm && !this.error) return this.renderPR();
     const list = v_flex().id("changes-list").flex_1().min_h(0).overflow_y_scrollbar().p(6);
     if (this.error) return list.child(Message(this.error, true));
@@ -608,7 +609,11 @@ export const sidebarMethods = {
 
   // Only a commit the remote has can be opened there.
   commitUrl(commit) {
-    if (!this.repo || this.committed?.unpushed.has(commit.hash)) return null;
+    if (this.committed?.unpushed.has(commit.hash)) return null;
+    const s = this.sourceState;
+    if (s?.repo && s.provider !== "GitHub")
+      return s.server + "/" + s.repo + (s.provider === "GitLab" ? "/-/commit/" : s.provider === "Gitee" ? "/commits/" : "/commit/") + commit.hash;
+    if (!this.repo) return null;
     return `https://github.com/${this.repo}/commit/${commit.hash}`;
   },
 
@@ -646,7 +651,7 @@ export const sidebarMethods = {
         IconButton({
           id: "commit-open",
           icon: "external-link",
-          label: "在 GitHub 打开",
+          label: "在浏览器打开",
           onClick: (cx) => cx.open_url(url),
         }),
       );

@@ -19,9 +19,9 @@ export async function mergedBranch(target, git, reviews) {
   const remotes = await git(["remote"]);
   if (!remotes.ok) return false;
   const names = remotes.out.split(/\r?\n/).filter(Boolean);
-  let base;
+  let base, remote;
   if (names.length) {
-    const remote = names.includes("origin") ? "origin" : names.length === 1 ? names[0] : null;
+    remote = names.includes("origin") ? "origin" : names.length === 1 ? names[0] : null;
     if (!remote) return false;
     const result = await git(["-c", "credential.interactive=false", "ls-remote", "--symref", "--", remote, "HEAD"]);
     const match = result.ok && /^ref: refs\/heads\/(.+)\tHEAD\r?\n([a-f0-9]{40,64})\tHEAD$/i.exec(result.out);
@@ -31,7 +31,7 @@ export async function mergedBranch(target, git, reviews) {
     base = local.out;
   }
   if (base && (await git(["merge-base", "--is-ancestor", head, base])).ok) return true;
-  const prs = await reviews();
+  const prs = await reviews(remote);
   return prs.some(pr => pr.state === "MERGED" && pr.isCrossRepository === false &&
     pr.headRefName === branch && pr.headRefOid === head);
 }

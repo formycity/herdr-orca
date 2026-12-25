@@ -91,6 +91,7 @@ export const gitMethods = {
 
   // Forget everything about the last repository, including diffs still loading.
   startNewContext(context) {
+    this.platformForm = null;
     this.clearSource();
     this.context = context;
     this.root = null;
@@ -161,7 +162,7 @@ export const gitMethods = {
     this.committed = committed;
     this.branch = branch;
     this.repo = repo;
-    await this.readSource(context);
+    await this.readSource(context, cx);
     if (!this.isCurrent(context)) return;
     // Keep the review diff after push. History still counts against the upstream.
     const s = this.sourceState;

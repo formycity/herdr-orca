@@ -1,10 +1,11 @@
+import { python } from "./portable.js";
 // Worktree dialog: { space, action: "new" | "open" | "remove" } or
 // { folder, machine } for a repo without a space; optional { branch, tab, argv }.
 
 import { checkCleanup, mergedBranch, deleteMergedBranch } from "./cleanup.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, exec, home, shared, setShared, window } from "herdr";
+import { appHome, run, props, closeOverlay, theme, spaces, panes, exec, home, shared, setShared, window } from "herdr";
 
 // better-sidebar's worktree notes (views/notes.js), by the same key: removing a worktree can take its note.
 const NOTES = "worktree.notes";
@@ -244,9 +245,17 @@ export default class Worktree extends View {
 
   async canDeleteBranch(repo) {
     const target = this.cleanup;
-    return mergedBranch(target, args => git(repo.main, args, this.on, 15000), async () => {
-      const remote = await git(repo.top, ["remote", "get-url", "origin"], this.on);
+    return mergedBranch(target, args => git(repo.main, args, this.on, 15000), async name => {
+      if (!name) return [];
+      const remote = await git(repo.top, ["remote", "get-url", name], this.on);
       const slug = /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(remote.out)?.[1];
+      if (!slug && !this.on) {
+        const data = { action: "proof", remote: name, repo: target.repo, branch: target.branch, head: target.head };
+        const result = await exec(python, ["-B", appHome() + "/mods/better-changes/source_control.py", JSON.stringify(data)],
+          { cwd: repo.top, timeout: 20000 });
+        const pr = result.code === 0 && JSON.parse(result.stdout).pr;
+        return pr && (!target.number || target.number === pr.number) ? [pr] : [];
+      }
       if (!slug || (target.repo && slug.toLowerCase() !== target.repo.toLowerCase())) return [];
       const fields = "state,headRefOid,headRefName,isCrossRepository";
       const args = target.number ? ["view", String(target.number)] : ["list", "--head", target.branch, "--state", "merged"];
