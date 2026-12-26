@@ -162,7 +162,7 @@
                           }
                         }
                       ],
-                      "active": "files"
+                      "active": "changes"
                     }
                   ],
                   "size": {
@@ -170,7 +170,7 @@
                   },
                   "min": 280,
                   "max": 900,
-                  "hidden": true
+                  "hidden": false
                 }
               ],
               "padding": 8,

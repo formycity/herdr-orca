@@ -169,3 +169,25 @@ for (const view of ["flat", "tree"]) {
   assert.deepEqual(shown, files.map(f => f.path));
 }
 console.log("删除失败恢复、旧终端焦点、过期查询隔离和大列表分页通过");
+
+{
+  const calls = [];
+  const Tabs = load("my-tabs/main.js", "Tabs", {
+    View: class {}, run: (action, args) => calls.push([action, args]), localStorage: { setItem() {} },
+  });
+  const tabs = Object.assign(new Tabs(), { panels: {} });
+  function sync(id, active) {
+    tabs.syncPanel({ id }, { hidden: !active }, { active }, ["files", "changes"]);
+    return calls.splice(0);
+  }
+  const open = child => [["layout.select", { stack: "panel-body", child }], ["layout.show", { id: "panel" }]];
+  assert.deepEqual(sync("a", null), open("changes"));
+  sync("a", "changes");
+  sync("a", null);
+  assert.deepEqual(sync("b", null), open("changes"));
+  sync("b", "changes");
+  sync("b", "files");
+  assert.deepEqual(sync("a", "files"), [["layout.hide", { id: "panel" }]]);
+  sync("a", null);
+  assert.deepEqual(sync("b", null), open("files"));
+}
