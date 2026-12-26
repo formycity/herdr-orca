@@ -299,26 +299,34 @@ export default class Worktree extends View {
     const valid = () => this.repo.linked && top === target.folder &&
       spaces().some(w => w.id === target.space && w.folder === s.folder && (w.machine ?? null) === (this.on ?? null)) && !this.sharers().length;
     if (!valid()) return "工作区已变化，请重新打开删除窗口";
-    await this.verifyRemoval(this.repo);
-    if (!valid()) return "工作区已变化，请重新打开删除窗口";
     const windows = !this.on && window()?.platform === "windows";
     const main = args => git(this.repo.main, args, this.on, 600_000);
-    // Pause the panel before the checkout disappears.
-    setShared("better-changes.removing", { space: s.id, until: Date.now() + 600_000 });
+    const progress = checking => setShared("better-changes.removing", {
+      space: s.id, folder: top, machine: this.on ?? null, checking, until: Date.now() + 600_000,
+    });
+    this.removing = true;
     try {
+      progress(true);
+      await this.verifyRemoval(this.repo);
+      if (!valid()) return "工作区已变化，请重新打开删除窗口";
+      progress(false);
       if (windows) run("space.close", { id: s.id, confirmed: true });
       const removed = await main(["worktree", "remove", "--", top]);
       if (!removed.ok) return removed.err || "无法删除工作区";
+      setShared("better-sidebar.worktree-removed", {
+        main: this.repo.main, folder: top, machine: this.on ?? null, at: Date.now(),
+      });
       if (!windows) run("space.close", { id: s.id, confirmed: true });
       this.removed = true;
+      if (!this.keepNote && this.note()) {
+        const { [noteKey(s)]: _gone, ...rest } = shared(NOTES) ?? {};
+        setShared(NOTES, rest);
+      }
+      return await deleteMergedBranch(target, main);
     } finally {
+      this.removing = false;
       if (shared("better-changes.removing")?.space === s.id) setShared("better-changes.removing", null);
     }
-    if (!this.keepNote && this.note()) {
-      const { [noteKey(s)]: _gone, ...rest } = shared(NOTES) ?? {};
-      setShared(NOTES, rest);
-    }
-    return deleteMergedBranch(target, main);
   }
 
   async remove() {
@@ -414,6 +422,14 @@ export default class Worktree extends View {
   // The remove confirm: what goes, what stays, what would be lost, and real buttons.
   renderRemove(t) {
     const s = this.space(), r = this.repo, note = this.note();
+    if (this.removing) {
+      return v_flex().id("worktree").track_focus(this.handle).size_full().p(24)
+        .items_center().justify_center().gap(12).bg(t.popover)
+        .child(svg("mods/better-sidebar/icons/spinner.svg").size(28).text_color(t.working).spin(900))
+        .child(div().text_size(16).font_semibold().text_color(t.foreground).child("正在删除工作区…"))
+        .child(div().max_w_full().truncate().text_size(13).text_color(t.muted)
+          .child([r.top.split("/").pop(), this.branch].filter(Boolean).join(" · ")));
+    }
     const shared = r?.linked ? this.sharers() : [];
     const deleting = !shared.length && (this.approved || this.busy);
     const ready = !!r?.linked && !this.checkingRemoval && !this.busy && !this.removed && (shared.length > 0 || this.approved);
@@ -436,7 +452,6 @@ export default class Worktree extends View {
       .bg(danger ? t.blocked : t.raised).border_color(danger ? t.blocked : t.border).text_color(danger ? "#ffffff" : t.foreground)
       .when(!enabled, (el) => el.opacity(0.5))
       .when(enabled, (el) => el.cursor_pointer().hover((st) => st.opacity(0.88)).on_click((_e, cx) => onClick(cx)))
-      .when(danger && this.busy, (el) => el.child(div().frames(SPIN, 90)))
       .child(label).child(div().text_size(11).opacity(0.7).child(hint));
     const body = r === undefined
       ? div().text_size(12.5).text_color(t.muted).child("检查本地改动…")
@@ -480,7 +495,7 @@ export default class Worktree extends View {
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child(this.checkingRemoval ? "正在检查合并状态和本地文件…" : deleting ? "同时删除已合并的本地分支" : ""))
         .child(button("wt-cancel", "取消", "esc", false, () => this.close(), !this.busy))
-        .when(Boolean(r?.linked), (el) => el.child(button("wt-remove", shared.length ? "关闭工作区" : this.busy ? "正在删除…" : "删除", "", !shared.length, (cx) => this.go(cx), ready))));
+        .when(Boolean(r?.linked), (el) => el.child(button("wt-remove", shared.length ? "关闭工作区" : "删除", "", !shared.length, (cx) => this.go(cx), ready))));
   }
 
   render(cx) {

@@ -54,8 +54,9 @@ const Worktree = load("my-worktree/main.js", "Worktree", {
     assert.equal(options.cwd, main.folder);
     assert.deepEqual(args, ["worktree", "remove", "--", tree.folder]);
     assert.equal(panel.location().cwd, undefined);
-    assert.equal(panel.render(), "正在加载变更…");
+    assert.equal(panel.render(), "正在删除工作区…");
     panel.refresh(cx);
+    assert.equal(panel.render(), "正在删除工作区…");
     if (failed) return { code: 1, stderr: "locked" };
     release({ files: Array.from({ length: 631 }, () => ({ path: "gone" })) });
     return { code: 0 };
@@ -65,9 +66,22 @@ const Worktree = load("my-worktree/main.js", "Worktree", {
 const dialog = Object.assign(new Worktree(), {
   repo: { linked: true, top: tree.folder, main: main.folder },
   cleanup: { folder: tree.folder, space: tree.id, branch: "fix/task", head: "abc" }, keepNote: true,
-  sharers: () => [], verifyRemoval: async () => {},
+  sharers: () => [], verifyRemoval: async () => {
+    assert.equal(state["better-changes.removing"].space, tree.id);
+    assert.equal(state["better-changes.removing"].checking, true);
+    assert.equal(panel.location().cwd, tree.folder);
+    assert.equal(panel.render(), "正在删除工作区…");
+    active = main;
+    assert.equal(panel.removingWorkspace(), null);
+    active = tree;
+  },
 });
+await assert.rejects(dialog.cleanWorkspace.call({ ...dialog, verifyRemoval: async () => { throw Error("未合并"); } }, tree), /未合并/);
+assert.equal(state["better-changes.removing"], null);
 assert.equal(await dialog.cleanWorkspace(tree), "locked");
+assert.equal(state["better-sidebar.worktree-removed"], undefined);
+assert.equal(dialog.removing, false);
+assert.equal(state["better-changes.removing"], null);
 assert.equal(panel.location().cwd, tree.folder);
 assert.ok(stopped);
 assert.equal(panel.stagedCount, 0);
@@ -80,6 +94,7 @@ panel.startNewContext(panel.contextKey());
 const pending = panel.readRepository(tree.folder, null, panel.context, cx);
 await Promise.resolve();
 assert.equal(await dialog.cleanWorkspace(tree), "");
+assert.equal(state["better-sidebar.worktree-removed"].folder, tree.folder);
 await pending;
 assert.equal(panel.location().cwd, main.folder);
 assert.equal(panel.files.length, 0);

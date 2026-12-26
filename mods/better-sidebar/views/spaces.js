@@ -457,8 +457,23 @@ export class Spaces {
       places[id] = key;
       if (folder) used.set(key, machine);
     }
-    this.retainCheckouts(used);
     const due = new Set([...used.keys()].filter((key) => !(key in this.git)));
+    // A space can close in another window without sending our local removal event.
+    const closedRepos = new Set();
+    for (const key of this.liveCheckouts.keys()) {
+      if (!used.has(key) && this.git[key]?.linked) closedRepos.add(this.git[key].repo);
+    }
+    this.retainCheckouts(used);
+    const removed = shared("better-sidebar.worktree-removed");
+    if (closedRepos.size || removed?.at !== this.removalAt) {
+      this.removalAt = removed?.at;
+      for (const [key, machine] of used) {
+        const info = this.git[key];
+        if (!info || info.linked) continue;
+        if (closedRepos.has(info.repo) || (removed && removed.machine === (machine ?? null)
+            && pathKey(removed.main) === pathKey(info.root))) due.add(key);
+      }
+    }
 
     this.addChangedBranches(due, now, bySpace);
     this.addRevisited(due, places, used);
@@ -616,11 +631,12 @@ export class Spaces {
     const token = this.liveCheckouts.get(key);
     this.gitChanges?.delete(key);
     const [on, cwd] = JSON.parse(key);
-    this.checked[key] = Date.now();
+    const started = this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
       const info = await readCheckout(cwd, on);
       if (this.liveCheckouts.get(key) !== token) return;
+      if (info?.linkedTrees) info.treesReadAt = started;
       const previous = this.git[key]?.repo;
       this.git[key] = info;
       if (previous && previous !== info?.repo && !Object.values(this.git).some(g => g?.repo === previous))
@@ -820,6 +836,18 @@ export class Spaces {
     });
   }
 
+  // Hide the deleted checkout immediately, including from an older read still in flight.
+  // A fresh Git listing can legitimately contain a new checkout at the same path.
+  closedTrees(info, machine, open) {
+    const removed = this.frame.removed;
+    const skip = removed && removed.machine === (machine ?? null) && removed.at >= info.treesReadAt
+      && pathKey(removed.main) === pathKey(info.root) ? pathKey(removed.folder) : null;
+    return (info.linkedTrees ?? []).filter(tree => {
+      const path = pathKey(tree.path);
+      return path !== skip && !open.has(path);
+    });
+  }
+
   // Spaces in order, each worktree space moved under its main checkout's.
   ordered() {
     const { spaceList: sp, checkouts } = this.frame;
@@ -856,7 +884,7 @@ export class Spaces {
       placed.add(r.g.repo);
       const kids = worktrees.get(r.g.repo) ?? [];
       const open = new Set(kids.map(k => pathKey(k.g.root)));
-      const closed = (r.g.linkedTrees ?? []).filter(k => !open.has(pathKey(k.path)));
+      const closed = this.closedTrees(r.g, r.w.machine, open);
       this.worktreeCount[r.g.repo] = kids.length + closed.length;
       this.worktreeIds[r.g.repo] = kids.map((k) => k.w.id);
       // A folded repo keeps its worktrees out of the list (its row's chevron).
@@ -1035,16 +1063,32 @@ export class Spaces {
     return ids;
   }
 
+  removingRow(label, t, indent, height) {
+    return h_flex().h(height).flex_none().pl(indent).pr(ROW_PR).gap(6).items_center()
+      .text_size(TEXT.body).text_color(t.foreground)
+      .child(Icon("branch", 13).text_color(t.dim))
+      .child(div().flex_1().min_w(0).truncate().child(label))
+      .child(h_flex().flex_none().gap(4).items_center().text_size(TEXT.small).text_color(t.working)
+        .child(Icon("spinner", 12).spin(900)).child("正在删除…"));
+  }
+
   workspaceBlock({ batch, chips }, t, inFolder = false) {
     if (!chips) {
       const r = batch[0], row = this.row(r, t, inFolder);
       if (!r.closedTrees?.length) return row;
-      return v_flex().flex_none().child(row).children(r.closedTrees.map(({path, branch}) =>
-        h_flex().id("checkout-" + path).h(32).pl(this.rowLeft(inFolder) + TREE_STEP).gap(6)
+      // Windows closes the space before Git can remove the checkout.
+      const removing = this.frame.removing;
+      const indent = this.rowLeft(inFolder) + TREE_STEP;
+      return v_flex().flex_none().child(row).children(r.closedTrees.map(({path, branch}) => {
+        const label = branch ?? path.split("/").pop();
+        if (removing?.folder && removing.machine === (r.w.machine ?? null) && pathKey(removing.folder) === pathKey(path))
+          return this.removingRow(label, t, indent, 32);
+        return h_flex().id("checkout-" + path).h(32).pl(indent).gap(6)
           .items_center().cursor_pointer().rounded(6).hover(s => s.bg(t.hover)).tooltip(path)
           .on_click(() => run("space.new", {folder: path}))
           .child(Icon("branch", 13).text_color(t.dim))
-          .child(div().min_w(0).truncate().text_color(t.muted).child(branch ?? path.split("/").pop()))));
+          .child(div().min_w(0).truncate().text_color(t.muted).child(label));
+      }));
     }
     const pl = this.rowLeft(inFolder) + (batch[0].tree ? TREE_STEP : 0);
     return h_flex().w_full().flex_none().flex_wrap().gap(5).py(4).pr(6).pl(pl)
@@ -1717,9 +1761,11 @@ export class Spaces {
   // ── Expanded/compact rows and sidebar rendering ──────────────────────────
 
   row({ w, i, g, tree }, t, inFolder = false) {
-    const detail = this.hasDetail(w, g);
     const titleH = tree ? TREE_TITLE_H : TITLE_H;
     const left = this.rowLeft(inFolder);
+    if (this.frame.removing?.space === w.id)
+      return this.removingRow(w.name, t, left + (tree ? TREE_STEP : 0), titleH + 20).id(`space-${w.id}`);
+    const detail = this.hasDetail(w, g);
     const row = v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -2115,6 +2161,9 @@ export class Spaces {
 
   compact(row, t) {
     const { w, i } = row;
+    if (this.frame.removing?.space === w.id)
+      return h_flex().h(26).items_center().justify_center().tooltip(w.name + " 正在删除…")
+        .child(Icon("spinner", 14).text_color(t.working).spin(900));
     const { working, blocked, top } = tally(this.agents.view, this.rowIds(row));
     const badge = this.prBadge(w, t, true);
     return h_flex()
@@ -2161,7 +2210,10 @@ export class Spaces {
     const spaceList = spaces();
     const paneList = this.renderPanes ?? (this.renderPanes = panes());
     const groups = readGroups();
+    const removing = shared("better-changes.removing");
     this.frame = {
+      removing: removing?.until > Date.now() ? removing : null,
+      removed: shared("better-sidebar.worktree-removed"),
       spaceList, groups, machineList: machines(), checkouts: indexCheckouts(spaceList, paneList).bySpace,
       settings: this.projectSettings, sleeping: shared("hibernate.sleeping") ?? {}, ports: shared("live-ports") ?? {},
       inline: true, colors: shared("space.colors") ?? {},

@@ -7,7 +7,10 @@ const repo = JSON.stringify([null, "/repo/.git"]);
 const opened = new Set();
 const tick = () => new Promise(resolve => setImmediate(resolve));
 let read = async () => ({ repo, branch: "main" });
+let removed;
 const host = {
+  shared: key => key === "better-sidebar.worktree-removed" ? removed : null,
+  pathKey: path => path,
   prPlaceKey: (machine, folder) => JSON.stringify([machine ?? null, folder]),
   window: () => ({ active: false, visible: true }),
   readCheckout: (...args) => read(...args),
@@ -79,6 +82,21 @@ view.close();
 await tick();
 assert.equal(opened.size, 0);
 assert.equal(view.liveCheckouts.size, 0);
+const trees = [{ path: "/tree" }, { path: "/other" }];
+read = async () => ({ repo, root: "/repo", linkedTrees: trees });
+show("/repo");
+await tick();
+const cached = view.git[keyOf("/repo")];
+removed = { main: "/repo", machine: null, folder: "/tree", at: cached.treesReadAt };
+view.frame = { removed };
+assert.deepEqual(view.closedTrees(cached, null, new Set()), trees.slice(1));
+assert.deepEqual(view.closedTrees(cached, "remote", new Set()), trees);
+assert.deepEqual(view.closedTrees({ ...cached, treesReadAt: removed.at + 1 }, null, new Set()), trees);
+read = async () => ({ repo, root: "/repo", linkedTrees: trees.slice(1) });
+show("/repo");
+await tick();
+assert.deepEqual(view.git[keyOf("/repo")].linkedTrees, trees.slice(1));
+show();
 const key = keyOf("/repo");
 view.frame = { checkouts: new Map([["main", { folder: "/repo" }]]) };
 view.git[key] = { branch: "dev", head: "current" };

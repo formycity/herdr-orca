@@ -46,10 +46,18 @@ function activeLocation(space) {
 export const gitMethods = {
   // ── Repository ────────────────────────────────────────────────────────────
 
-  location() {
-    const space = spaces().find(s => s.active);
+  removingWorkspace() {
     const removing = shared("better-changes.removing");
-    if (removing?.until > Date.now() && removing.space === (this.diffSpace ?? space?.id)) return {};
+    if (!removing || removing.until <= Date.now()) return null;
+    const id = this.diffSpace ?? spaces().find(s => s.active)?.id;
+    return id && removing.space === id ? removing : null;
+  },
+
+  location() {
+    // Keep the draft intact during the final safety check.
+    const removing = this.removingWorkspace();
+    if (removing && !removing.checking) return {};
+    const space = spaces().find(s => s.active);
     if (this.mode === "diff")
       return (
         (shared("better-changes.diff-tabs") ?? {})[this.diffSpace]?.source ??

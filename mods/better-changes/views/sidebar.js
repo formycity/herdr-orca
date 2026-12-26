@@ -75,6 +75,8 @@ export const sidebarMethods = {
     if (this.mode === "pane-header") return this.renderPaneHeader();
     if (this.mode === "diff") return this.renderDiff();
     // A space switch can render before the next context poll or before Git returns.
+    if (this.removingWorkspace())
+      return Panel({ id: "better-changes" }).child(Message("正在删除工作区…"));
     if (this.context && !this.isCurrent(this.context))
       return Panel({ id: "better-changes" }).child(Message("正在加载变更…"));
     return Panel({ id: "better-changes" })
