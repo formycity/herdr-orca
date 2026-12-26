@@ -32,7 +32,7 @@ def inventory():
     return {key: title for key, title in TOOLS.items() if executable(key)}
 
 
-def codex_models(binary, cwd):
+def codex_models(binary, cwd, efforts=None):
     # app-server must keep stdin open until the last page has arrived.
     with subprocess.Popen([binary, "app-server"], cwd=cwd, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -61,7 +61,16 @@ def codex_models(binary, cwd):
             names = []
             for seq in range(2, 12):
                 page = request(seq, "model/list", params)
-                names.extend(m.get("model") or m.get("id") for m in page["data"] if not m.get("hidden"))
+                for model in page["data"]:
+                    if model.get("hidden"):
+                        continue
+                    name = model.get("model") or model.get("id")
+                    names.append(name)
+                    if efforts is not None:
+                        levels = [row.get("reasoningEffort") for row in model.get("supportedReasoningEfforts") or []
+                                  if isinstance(row, dict) and isinstance(row.get("reasoningEffort"), str)]
+                        if levels:
+                            efforts[name] = levels
                 if not page.get("nextCursor"):
                     return names
                 params["cursor"] = page["nextCursor"]
@@ -143,9 +152,9 @@ def omp_models(binary, cwd, main):
     return omp_filter(catalog, patterns)
 
 
-def list_models(cli, binary, cwd):
+def list_models(cli, binary, cwd, efforts=None):
     if cli == "codex":
-        return codex_models(binary, cwd)
+        return codex_models(binary, cwd, efforts)
     body = ""
     if cli == "claude":
         args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
@@ -178,9 +187,10 @@ def models(cli, main=""):
     binary = executable(cli)
     if not binary:
         return {"installed": False, "models": []}
+    efforts = {}
     with tempfile.TemporaryDirectory() as cwd:
-        names = omp_models(binary, cwd, main) if cli == "omp" else list_models(cli, binary, cwd)
-    return {"installed": True, "models": list(dict.fromkeys(
+        names = omp_models(binary, cwd, main) if cli == "omp" else list_models(cli, binary, cwd, efforts)
+    return {"installed": True, "efforts": efforts, "models": list(dict.fromkeys(
         n for n in names if isinstance(n, str) and MODEL.fullmatch(n) and n.lower() not in ("id", "model")
     ))}
 

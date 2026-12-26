@@ -38,11 +38,14 @@ class Generation(unittest.TestCase):
             server.stdout = iter(map(json.dumps, [
                 {"id": 1, "result": {}},
                 {"method": "notice"},
-                {"id": 2, "result": {"data": [{"model": "one"}, {"model": "old", "hidden": True}],
+                {"id": 2, "result": {"data": [{"model": "one", "supportedReasoningEfforts": [
+                    {"reasoningEffort": "low"}, {"reasoningEffort": "high"}]}, {"model": "old", "hidden": True}],
                                      "nextCursor": "page2"}},
                 {"id": 3, "result": {"data": [{"id": "two"}]}}
             ]))
-            self.assertEqual(ai_text.codex_models("codex", "/tmp"), ["one", "two"])
+            efforts = {}
+            self.assertEqual(ai_text.codex_models("codex", "/tmp", efforts), ["one", "two"])
+            self.assertEqual(efforts, {"one": ["low", "high"]})
             requests = [json.loads(call.args[0]) for call in server.stdin.write.call_args_list]
             self.assertEqual(requests[-1]["params"]["cursor"], "page2")
             server.terminate.assert_called_once()

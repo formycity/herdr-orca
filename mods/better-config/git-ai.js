@@ -6,7 +6,7 @@ import { python, pathKey, gitAIChoice } from "./portable.js";
 
 export const AI_SECTION = "*git-ai";
 const SETTINGS = "orca.git-ai";
-const ACTIONS = { message: "提交信息", description: "PR / MR 标题和描述", branch: "自动命名分支", resolveConflicts: "冲突解决" };
+export const ACTIONS = { message: "提交信息", description: "PR / MR 标题和描述", branch: "自动命名分支", resolveConflicts: "冲突解决" };
 const CACHE_MS = 10 * 60 * 1000;
 
 async function probe(action, cli, main) {
@@ -17,6 +17,33 @@ async function probe(action, cli, main) {
   const data = JSON.parse(result.stdout);
   if (data.error) throw Error(data.error);
   return data;
+}
+
+export function discoverModels(catalogs, cli, main, cx, refresh = false) {
+  const key = "git-ai.models." + cli;
+  let cached;
+  if (cli !== "omp") {
+    try { cached = JSON.parse(localStorage.getItem(key)); } catch {}
+  }
+  const item = { models: cached?.models || [], efforts: cached?.efforts };
+  catalogs.set(cli, item);
+  if (!refresh && (cli !== "codex" || cached?.efforts) && cached?.at && Date.now() - cached.at < CACHE_MS) return;
+  item.loading = true;
+  cx.spawn(async next => {
+    try {
+      const result = await probe("aiModels", cli, main);
+      if (catalogs.get(cli) !== item) return;
+      if (!result.models?.length) throw Error("empty");
+      item.models = result.models;
+      item.efforts = result.efforts || {};
+      if (cli !== "omp") localStorage.setItem(key, JSON.stringify({ models: item.models, efforts: item.efforts, at: Date.now() }));
+    } catch {
+      item.failed = true;
+    } finally {
+      item.loading = false;
+      if (catalogs.get(cli) === item) next.notify();
+    }
+  });
 }
 
 export class GitAI {
@@ -66,30 +93,7 @@ export class GitAI {
     for (const action of Object.keys(ACTIONS)) {
       const { cli } = this.choice(action);
       if (!this.tools?.[cli] || this.catalogs.has(cli)) continue;
-      const key = "git-ai.models." + cli;
-      let cached;
-      if (cli !== "omp") {
-        try { cached = JSON.parse(localStorage.getItem(key)); } catch {}
-      }
-      const item = { models: cached?.models || [] };
-      this.catalogs.set(cli, item);
-      if (!refresh && cached?.at && Date.now() - cached.at < CACHE_MS) continue;
-      const main = this.scope === "global" ? "" : this.main;
-      item.loading = true;
-      cx.spawn(async next => {
-        try {
-          const result = await probe("aiModels", cli, main);
-          if (this.catalogs.get(cli) !== item) return;
-          if (!result.models?.length) throw Error("empty");
-          item.models = result.models;
-          if (cli !== "omp") localStorage.setItem(key, JSON.stringify({ models: item.models, at: Date.now() }));
-        } catch {
-          item.failed = true;
-        } finally {
-          item.loading = false;
-          if (this.catalogs.get(cli) === item) next.notify();
-        }
-      });
+      discoverModels(this.catalogs, cli, this.scope === "global" ? "" : this.main, cx, refresh);
     }
   }
 

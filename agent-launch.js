@@ -5,18 +5,19 @@ const KEY = "orca.agent-args";
 
 // Split a command's arguments, never interpret shell expressions. Backslashes in
 // Windows paths (including UNC prefixes) are literal except before a quote.
-export function splitArgs(text) {
+export function splitArgs(text, ranges) {
   if (/[\0\r\n]/.test(text)) throw Error("启动参数只能填写一行");
   const args = [];
-  let word = "", quote = "", started = false;
+  let word = "", quote = "", started = false, start;
   for (let i = 0; i < text.length; i++) {
     const c = text[i], next = text[i + 1];
     if (!quote && /\s/.test(c)) {
-      if (started) args.push(word);
+      if (started) { args.push(word); ranges?.push([start, i]); }
       word = "";
       started = false;
       continue;
     }
+    if (!started) start = i;
     started = true;
     if (c === quote) quote = "";
     else if (!quote && (c === "'" || c === '"')) quote = c;
@@ -25,8 +26,35 @@ export function splitArgs(text) {
     else word += c;
   }
   if (quote) throw Error("引号未闭合");
-  if (started) args.push(word);
+  if (started) { args.push(word); ranges?.push([start, text.length]); }
   return args;
+}
+
+// Interactive Codex accepts a config override, not --model_reasoning_effort.
+// Resolve conflicting spellings in argument order without re-quoting other flags.
+export function normalizeArgs(key, text) {
+  if (key !== "codex" || !text.includes("--model_reasoning_effort")) return text;
+  const ranges = [];
+  const args = splitArgs(text, ranges);
+  const parts = [];
+  let pos = 0, effort;
+  for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+    const start = ranges[i][0];
+    const [flag, inline] = args[i].split(/=(.*)/s);
+    const direct = flag === "--model_reasoning_effort";
+    if (!direct && flag !== "-c" && flag !== "--config") continue;
+    const value = inline ?? args[i + 1];
+    if (!value || (!direct && !value.startsWith("model_reasoning_effort="))) continue;
+    const level = (direct ? value : value.slice("model_reasoning_effort=".length)).replace(/^"(.*)"$/, "$1");
+    if (!/^[a-z]+$/.test(level)) continue;
+    if (inline == null) i++;
+    parts.push(text.slice(pos, start).trim());
+    pos = ranges[i][1];
+    effort = level;
+  }
+  if (!effort) return text;
+  parts.push("-c model_reasoning_effort=" + effort, text.slice(pos).trim());
+  return parts.filter(Boolean).join(" ");
 }
 
 export function projectOf(space) {
@@ -39,7 +67,7 @@ export function projectOf(space) {
 
 export function defaults(key, main) {
   const settings = shared(KEY);
-  return settings?.[pathKey(main)]?.[key] ?? settings?.global?.[key] ?? "";
+  return normalizeArgs(key, settings?.[pathKey(main)]?.[key] ?? settings?.global?.[key] ?? "");
 }
 
 export function override(key, main) {
@@ -53,7 +81,7 @@ export function saveArgs(key, main, value) {
   if (value == null || (!main && !value.trim())) delete group[key];
   else {
     splitArgs(value);
-    group[key] = value.trim();
+    group[key] = normalizeArgs(key, value.trim());
   }
   if (Object.keys(group).length) all[scope] = group;
   else delete all[scope];
@@ -61,5 +89,6 @@ export function saveArgs(key, main, value) {
 }
 
 export function launchArgv(agent, main, once) {
-  return [...agent.run, ...splitArgs(once ?? defaults(agent.key, main))];
+  const text = once == null ? defaults(agent.key, main) : normalizeArgs(agent.key, once);
+  return [...agent.run, ...splitArgs(text)];
 }

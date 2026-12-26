@@ -5,10 +5,10 @@
 // kept in ~/.config/herdr-mods/better-config/, outside every mod, so values an
 // update wiped can be put back.
 import { LaunchSettings, LAUNCH_SECTION } from "./launch.js";
-import { GitAI, AI_SECTION } from "./git-ai.js";
+import { GitAI, AI_SECTION, ACTIONS } from "./git-ai.js";
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Scrollbar, InputState, Input, EditorState, Editor, Select, Popup, Checkbox } from "gpui-base";
-import { checking, appHome, home, exec, readTextFile, writeTextFile, theme, props, closeOverlay, run, window, layout } from "herdr";
+import { v_flex, h_flex, Scrollbar, ScrollHandle, InputState, Input, EditorState, Editor, Select, Popup, Checkbox } from "gpui-base";
+import { checking, appHome, home, exec, readTextFile, writeTextFile, theme, props, closeOverlay, run, window, layout, settings } from "herdr";
 import {
   fieldsOf,
   getPath,
@@ -39,6 +39,8 @@ const INSTALLED_TABS = { yours: "Yours", herdr: "Herdr's" };
 
 // A JSON setting's editor is this tall (px) whatever it holds; longer JSON scrolls inside it.
 const JSON_HEIGHT = 200;
+const MENU_ROWS = 8;
+const ROW_HEIGHT = 30;
 
 export default class BetterConfig extends View {
   init(_props, cx) {
@@ -62,17 +64,23 @@ export default class BetterConfig extends View {
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.menuFocus = cx.focus_handle();
-    this.triggerFocus = cx.focus_handle();
+    this.menuScroll = ScrollHandle.new();
+    this.triggers = new Map();
+    for (const action of Object.keys(ACTIONS)) {
+      this.triggers.set("ai-tool-" + action, cx.focus_handle());
+      this.triggers.set("ai-model-" + action, cx.focus_handle());
+    }
+    for (const key of ["model", "effort", "permission"]) this.triggers.set("launch-" + key, cx.focus_handle());
     this.openMenu = null; // the dropdown that's open
     this.menuIndex = 0;
     cx.spawn(async (cx) => {
-      await this.load();
+      await this.load(cx);
       cx.notify();
     });
     // Picks up edits made by hand, or by an update, while the dialog is open.
     cx.timer.every(POLL_MS, (cx) =>
       cx.spawn(async (cx) => {
-        if (await this.load()) cx.notify();
+        if (await this.load(cx)) cx.notify();
       }),
     );
   }
@@ -82,7 +90,7 @@ export default class BetterConfig extends View {
   }
 
   // Every installed mod with settings: described by its mod.schema.json, or set in its mod.json. Returns whether anything changed.
-  async load() {
+  async load(cx) {
     const { program, args } = pickListMods(`${appHome()}/mods`, window()?.platform);
     const listing = await exec(program, args);
     const names = listing.stdout.split("\n").map((n) => n.replace(/\/$/, "")).filter(Boolean);
@@ -108,6 +116,11 @@ export default class BetterConfig extends View {
         schema = JSON.parse((await readTextFile(`${appHome()}/mods/${name}/mod.schema.json`)) ?? "null");
       } catch {}
       const fields = fieldsOf(schema, manifest?.settings);
+      for (const field of fields) {
+        if (field.type !== "choice" || Object.keys(field.choices || {}).length <= 4) continue;
+        const id = `bc-${name}-${field.key}`;
+        if (!this.triggers.has(id)) this.triggers.set(id, cx.focus_handle());
+      }
       if (manifest && !fields.length) continue;
       if (!manifest && !schema?.properties?.settings && !/"settings"/.test(raw)) continue;
       const keptPath = `${this.keptFolder()}/${name}.json`;
@@ -194,12 +207,12 @@ export default class BetterConfig extends View {
           break;
         } catch (e) {
           failed = e?.message ?? String(e);
-          await this.load();
+          await this.load(cx);
         }
       }
       if (failed) this.notes[`${name}:*`] = `Couldn't save: ${failed}`;
       else delete this.notes[`${name}:*`];
-      await this.load();
+      await this.load(cx);
       cx.notify();
     });
   }
@@ -256,7 +269,7 @@ export default class BetterConfig extends View {
       mod.kept = null;
       mod.lost = {};
       await this.keep(mod);
-      await this.load();
+      await this.load(cx);
       cx.notify();
     });
   }
@@ -331,15 +344,21 @@ export default class BetterConfig extends View {
   }
 
   // A dropdown for a choice with too many options for buttons. Arrows, Enter and Esc work in it.
-  dropdown(t, id, label, choices, now, onPick, width) {
+  dropdown(t, id, label, choices, now, onPick, width, popupWidth, color) {
+    const focus = this.triggers.get(id);
     const entries = Object.entries(choices);
     const open = this.openMenu === id;
+    const scroll = entries.length > MENU_ROWS;
+    const active = Math.min(this.menuIndex, entries.length - 1);
     const setOpen = (value, cx) => {
       this.openMenu = value ? id : null;
       this.menuIndex = Math.max(0, entries.findIndex(([v]) => v === now));
       // Opened by a click, the keyboard would stay on the trigger.
-      if (value) this.menuFocus.focus();
-      else this.handle.focus();
+      if (value) {
+        this.wheelRemainder = 0;
+        this.menuScroll.scroll_to_item(this.menuIndex);
+        this.menuFocus.focus();
+      } else focus.focus();
       cx.notify();
     };
     const pick = (value, cx) => {
@@ -348,6 +367,7 @@ export default class BetterConfig extends View {
     };
     const trigger = h_flex()
       .id(`${id}-trigger`)
+      .track_focus(focus)
       .h(28)
       .min_w(width || 140)
       .when(!!width, el => el.w(width))
@@ -359,40 +379,72 @@ export default class BetterConfig extends View {
       .border_color(t.border)
       .bg(t.raised)
       .text_size(13)
-      .text_color(t.foreground)
+      .text_color(color || t.foreground)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => setOpen(!open, cx))
       .child(div().flex_1().truncate().child(choices[now] ?? String(now ?? "")))
       .child(svg(I("chevron-down")).size(12).text_color(t.dim));
+    // Give the popup a fixed frame and scroll only its option rows. The
+    // settings page has a separate scroll area underneath the popup.
     const menu = v_flex()
       .id(`${id}-menu`)
-      .w(width || 200)
-      .max_h(280)
-      .overflow_y_scrollbar()
+      .w(popupWidth || width || 200)
+      .h(Math.min(entries.length, MENU_ROWS) * (ROW_HEIGHT + 1) + 11)
       .p(5)
-      .gap(1)
       .rounded(7)
       .border_1()
       .border_color(t.border)
       .bg(t.popover)
       .track_focus(this.menuFocus)
+      .on_scroll_wheel((e, cx) => {
+        // Wheel events over popup chrome can miss the inner scroll area.
+        cx.stop_propagation();
+        if (!scroll || !e.delta.y) return;
+        const height = this.menuScroll.content_size().height / entries.length;
+        if (!height) return;
+        this.wheelRemainder -= e.delta.y / (settings().zoom || 1);
+        const rows = Math.trunc(this.wheelRemainder / height);
+        if (!rows) return;
+        this.wheelRemainder -= rows * height;
+        const top = Math.round(this.menuScroll.offset().y / height);
+        const target = top + rows + (rows > 0 ? MENU_ROWS - 1 : 0);
+        this.menuScroll.scroll_to_item(Math.max(0, Math.min(entries.length - 1, target)));
+        cx.notify();
+      })
       .on_key_down((e, cx) => {
         const k = e.key;
         if (k === "escape") setOpen(false, cx);
-        else if (k === "up" || k === "down") {
-          this.menuIndex = (this.menuIndex + (k === "down" ? 1 : entries.length - 1)) % entries.length;
+        else if (!entries.length) return;
+        else if (k === "enter" || k === "space") pick(entries[active][0], cx);
+        else {
+          const last = entries.length - 1;
+          if (k === "up") this.menuIndex = active === 0 ? last : active - 1;
+          else if (k === "down") this.menuIndex = active === last ? 0 : active + 1;
+          else if (k === "home") this.menuIndex = 0;
+          else if (k === "end") this.menuIndex = last;
+          else if (k === "pageup") this.menuIndex = Math.max(0, active - MENU_ROWS);
+          else if (k === "pagedown") this.menuIndex = Math.min(last, active + MENU_ROWS);
+          else return;
+          this.menuScroll.scroll_to_item(this.menuIndex);
           cx.notify();
-        } else if (k === "enter" || k === "space") pick(entries[this.menuIndex][0], cx);
-        else return;
+        }
         cx.stop_propagation();
-      })
+      });
+    const list = v_flex()
+      .id(`${id}-options`)
+      .size_full()
+      .min_h(0)
+      .gap(1)
+      .overflow_y_scroll()
+      .track_scroll(this.menuScroll)
+      .when(scroll, el => el.pr(10))
       .children(
         (open ? entries : []).map(([value, label], i) =>
           h_flex()
             .id(`${id}-option-${value}`)
             .flex_none()
-            .h(30)
+            .h(ROW_HEIGHT)
             .px(8)
             .gap(8)
             .items_center()
@@ -402,18 +454,20 @@ export default class BetterConfig extends View {
             .cursor_pointer()
             .role("list_box_option")
             .aria_selected(value === now)
-            .when(i === this.menuIndex, (el) => el.aria_active_descendant().bg(t.selected))
+            .when(i === active, (el) => el.aria_active_descendant().bg(t.selected))
             .hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => pick(value, cx))
             .child(div().flex_1().truncate().child(label))
             .when(value === now, (el) => el.child(svg(I("check")).size(12).text_color(t.accent))),
         ),
       );
+    menu.child(div().relative().flex_1().min_h(0).child(list)
+      .when(scroll, el => el.child(Scrollbar.vertical(`${id}-options`).mode("always").absolute().inset_0())));
     // Base owns the open state and moving the keyboard onto the list; the list moves its highlight.
     return Select.new(id)
       .accessibility_label(label)
       .open(open)
-      .when(open, (el) => el.track_focus(this.triggerFocus))
+      .track_focus(focus)
       .content_focus_handle(this.menuFocus)
       .on_open_change((value, cx) => setOpen(value, cx))
       .child(Popup.new(`${id}-popup`, trigger).anchor("top_right").when(open, (el) => el.content(menu)));
