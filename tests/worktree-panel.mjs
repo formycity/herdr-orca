@@ -11,6 +11,27 @@ function load(path, name, host = {}) {
 }
 
 const tree = { id: "tree", folder: "/work", tabs: [{ active: true, id: "old" }] };
+const { Spaces, shownName } = load("better-sidebar/views/spaces.js", "{ Spaces, shownName }", {
+  shared: () => null, noteOf: () => null,
+});
+const sidebar = Object.assign(new Spaces(), { frame: {}, checkoutStatus: () => null });
+const space = { ...tree, name: "trout", active: true };
+const checkout = { linked: true, branch: "trout", repo: JSON.stringify([null, "/repo/.git"]) };
+assert.equal(shownName(space, checkout), "trout");
+assert.equal(sidebar.hasDetail(space, checkout), false);
+checkout.branch = "fix/lock-color-order";
+assert.equal(shownName(space, checkout), checkout.branch);
+assert.equal(sidebar.hasDetail(space, checkout), false);
+assert.equal(shownName({ ...space, named: true, name: "调色工单" }, checkout), "调色工单");
+assert.equal(sidebar.hasDetail(space, { ...checkout, ahead: 1 }), true);
+sidebar.checkoutStatus = () => ({ prs: [{ number: 1 }] });
+assert.equal(sidebar.hasDetail(space, checkout), true);
+assert.equal(sidebar.shownBranch(checkout), null);
+assert.equal(shownName(space, { ...checkout, branch: "(detached)" }), "trout");
+const primary = { ...checkout, linked: false, branch: "dev" };
+assert.equal(shownName({ name: "repo" }, primary), "repo");
+assert.equal(sidebar.shownBranch(primary), "dev");
+console.log("工作区单行标题、分支改名、自定义名称和状态徽标通过");
 const main = { id: "main", folder: "/repo", tabs: [{ active: true, id: "new" }] };
 let active = tree, release, failed = true, stopped = false;
 const state = {};

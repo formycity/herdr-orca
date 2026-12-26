@@ -69,8 +69,12 @@ const HEADER_TEXT_PL = HEADER_PL + CHEVRON_W + CHEVRON_GAP + TREE_STEP;
 const repoRoot = (g) => JSON.parse(g.repo)[1].replace(/\/\.git\/?$/, "");
 // A project's own settings (project-settings mod): display name and icon, keyed by machine and main checkout.
 const projectOf = (w, g, settings) => (g?.repo ? (settings ?? {})[JSON.stringify([w.machine ?? null, repoRoot(g)])] ?? null : null);
-// The name a row shows: a space you named keeps it; a project's main checkout shows its display name.
-const shownName = (w, g, settings) => (!w.named && g && !g.linked && projectOf(w, g, settings)?.name) || w.name;
+// A generated worktree starts on its namesake branch. Follow Git when that branch is renamed.
+function shownName(w, g, settings) {
+  if (w.named || !g) return w.name;
+  if (g.linked) return g.branch && g.branch !== "(detached)" ? g.branch : w.name;
+  return projectOf(w, g, settings)?.name || w.name;
+}
 // The title line's height: the detail line and the agents hang under it, so the title
 // must sit at the top instead of being centred in a tall box (which reads as empty space).
 const TITLE_H = 28;
@@ -1097,7 +1101,7 @@ export class Spaces {
           .items_center().rounded(7).bg(t.raised).text_color(t.foreground).text_size(12.5)
           .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
           .when(this.pressed !== null && this.over === i, el => el.bg(t.selected))
-          .when(!this.dragging, el => el.tooltip([w.name, w.folder].filter(Boolean).join(" · ")))
+          .when(!this.dragging, el => el.tooltip([shownName(w, g, this.frame.settings), w.folder].filter(Boolean).join(" · ")))
           .on_mouse_down("right", () => this.menu(w))
           .child(this.workspaceIcon(w, g, tree, t))
           .child(div().min_w(0).truncate().child(shownName(w, g, this.frame.settings)));
@@ -1539,10 +1543,11 @@ export class Spaces {
 
   // ── Branch and PR descriptions ───────────────────────────────────────────
 
-  // The checkout's branch; null outside a repository.
+  // Only the main checkout needs a branch subtitle. Keep detached HEAD visible.
   shownBranch(g) {
     if (!g) return null;
-    return g.branch === "(detached)" ? "detached" : (g.branch ?? "detached");
+    if (g.branch === "(detached)") return "detached";
+    return g.linked ? null : (g.branch ?? "detached");
   }
 
   // The branch and PR must describe the same checkout: the space's first
@@ -1763,9 +1768,9 @@ export class Spaces {
   row({ w, i, g, tree }, t, inFolder = false) {
     const titleH = tree ? TREE_TITLE_H : TITLE_H;
     const left = this.rowLeft(inFolder);
-    if (this.frame.removing?.space === w.id)
-      return this.removingRow(w.name, t, left + (tree ? TREE_STEP : 0), titleH + 20).id(`space-${w.id}`);
     const detail = this.hasDetail(w, g);
+    if (this.frame.removing?.space === w.id)
+      return this.removingRow(shownName(w, g, this.frame.settings), t, left + (tree ? TREE_STEP : 0), titleH + (detail ? 20 : 0)).id(`space-${w.id}`);
     const row = v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -2015,6 +2020,8 @@ export class Spaces {
   }
 
   rowTitle(w, g, tree, t) {
+    const title = shownName(w, g, this.frame?.settings);
+    const hint = g?.linked && w.named && g.branch && g.branch !== title ? title + " · " + g.branch : title;
     const ports = this.ports(w);
     // A port is the title's only cue when there is no detail line; with one, it stays below.
     const portOnTitle = this.showPorts() && ports.length > 0 && !this.hasDetail(w, g);
@@ -2024,7 +2031,7 @@ export class Spaces {
       .when(Boolean(tree), (el) => el.pl(TREE_STEP))
       .child(this.workspaceIcon(w, g, tree, t))
       .child(
-        div().flex_1().min_w(0).truncate().when(!this.dragging, (el) => el.tooltip(w.name)).text_color(t.foreground).child(shownName(w, g, this.frame?.settings)),
+        div().flex_1().min_w(0).truncate().when(!this.dragging, (el) => el.tooltip(hint)).text_color(t.foreground).child(title),
       )
       .when(!tree && Boolean(g) && !g.linked, (el) => el.child(this.repoButtons(w, g, t)))
       .when((Boolean(tree) || !this.isMain(g)) && this.hasAgents(w, g) && (this.hovering === w.id || this.agentsHidden(w, g)), (el) =>
@@ -2162,7 +2169,7 @@ export class Spaces {
   compact(row, t) {
     const { w, i } = row;
     if (this.frame.removing?.space === w.id)
-      return h_flex().h(26).items_center().justify_center().tooltip(w.name + " 正在删除…")
+      return h_flex().h(26).items_center().justify_center().tooltip(shownName(w, row.g, this.frame.settings) + " 正在删除…")
         .child(Icon("spinner", 14).text_color(t.working).spin(900));
     const { working, blocked, top } = tally(this.agents.view, this.rowIds(row));
     const badge = this.prBadge(w, t, true);
