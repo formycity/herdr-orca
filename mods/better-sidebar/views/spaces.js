@@ -1508,7 +1508,12 @@ export class Spaces {
     const key = prPlaceKey(w.machine, folder);
     const branch = liveBranch ?? this.git[key]?.branch;
     const status = this.prObserver.entries.get(key);
-    return status?.branch === branch ? status : null;
+    if (!status || status.branch !== branch) return null;
+    const head = this.git[key]?.head;
+    if (!head || !status.prs?.length) return status;
+    // Closed reviews belong to a specific tip, even if the branch name lives on.
+    const prs = status.prs.filter(pr => pr.state === "OPEN" || !pr.headRefOid || pr.headRefOid === head);
+    return prs.length === status.prs.length ? status : { ...status, prs };
   }
 
   checkoutPRs(w) {
@@ -1797,6 +1802,7 @@ export class Spaces {
     if (!this.settings.pull_request_status) return;
     const folder = spaceFolder(w, panes());
     const started = this.prObserver.refreshNow({ folder, machine: w.machine ?? null }, cx, (entry, ok) => {
+      entry = entry && this.checkoutStatus(w);
       setShared(LIVE_KEY, { space: w.id, prs: (entry?.prs ?? []).map(({ body, ...pr }) => pr), issue: entry?.issue ?? null,
         updated: entry?.updated ?? null, loading: false, failed: !ok });
       // Found something a card can show for a row that had nothing: open it while still hovered.

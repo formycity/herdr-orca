@@ -23,19 +23,21 @@ const BULK_PATHS = 200; // Per command, to stay under the system's argument limi
 
 // The active terminal's folder, or the repository saved for our own diff tab,
 // since a mod pane has no terminal folder.
-function activeLocation() {
-  const space = spaces().find((s) => s.active);
+function activeLocation(space) {
+  if (!space) return {};
   const tab = space?.tabs?.find((t) => t.active)?.id;
-  const candidates = panes().filter((p) => p.tab === tab && p.cwd);
-  if (!candidates.length && panes().some((p) => p.tab === tab && p.mod === "better-changes")) {
+  const current = tab ? panes().filter((p) => p.tab === tab) : [];
+  const candidates = current.filter((p) => p.cwd);
+  if (!candidates.length && current.some((p) => p.mod === "better-changes")) {
     const source = (shared("better-changes.diff-tabs") ?? {})[space?.id]?.source;
     if (source) return source;
   }
+  const focus = !candidates.length && focused();
   return {
     cwd:
       candidates.find((p) => p.focused)?.cwd ??
       candidates[0]?.cwd ??
-      focused()?.cwd ??
+      (focus?.space === space.id && focus.tab === tab ? focus.cwd : null) ??
       space?.folder,
     on: space?.machine ?? null,
   };
@@ -45,13 +47,16 @@ export const gitMethods = {
   // ── Repository ────────────────────────────────────────────────────────────
 
   location() {
+    const space = spaces().find(s => s.active);
+    const removing = shared("better-changes.removing");
+    if (removing?.until > Date.now() && removing.space === (this.diffSpace ?? space?.id)) return {};
     if (this.mode === "diff")
       return (
         (shared("better-changes.diff-tabs") ?? {})[this.diffSpace]?.source ??
         this.source ??
-        activeLocation()
+        activeLocation(space)
       );
-    return this.source ?? activeLocation();
+    return this.source ?? activeLocation(space);
   },
 
   // Both folder and machine: the same path on two machines is two repositories.
@@ -65,14 +70,18 @@ export const gitMethods = {
 
   // A slow read may finish after the person moved to another repository.
   isCurrent(context) {
-    return context === this.contextKey();
+    return !this.disposed && context === this.context && context === this.contextKey();
   },
 
   refresh(cx) {
     if (checking() || this.loading || this.busy) return;
-    const { cwd, on } = this.location();
-    const context = this.contextKey();
-    if (context !== this.context) this.startNewContext(context);
+    const location = this.location();
+    const { cwd, on } = location;
+    const context = JSON.stringify(location);
+    if (context !== this.context) {
+      this.startNewContext(context);
+      if (!cwd) cx.notify();
+    }
     if (!cwd) return;
 
     this.pacing.start(Date.now());
@@ -97,7 +106,12 @@ export const gitMethods = {
     this.clearSource();
     this.context = context;
     this.root = null;
-    this.files = [];
+    this.allFiles = this.files = [];
+    this.total = this.stagedCount = 0;
+    this.conflicts = this.hasHead = false;
+    this.conflictPaths = [];
+    this.branch = this.repo = this.lastSeenHead = null;
+    this.filePages = {};
     this.committed = null;
     this.path = null;
     this.rows = [];
@@ -123,8 +137,7 @@ export const gitMethods = {
     const top = await this.git(["rev-parse", "--show-toplevel"], cwd, on);
     if (!this.isCurrent(context)) return;
     if (top.code !== 0) {
-      this.root = null;
-      this.files = [];
+      this.startNewContext(context);
       this.error = "当前目录不属于 Git 仓库";
       return;
     }

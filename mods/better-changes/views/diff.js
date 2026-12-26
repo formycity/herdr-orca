@@ -45,6 +45,7 @@ export const diffMethods = {
   },
 
   pick(file, scope, cx) {
+    if (!this.isCurrent(this.context)) return;
     const space = spaces().find((s) => s.active);
     if (!space) return;
     const selected = {

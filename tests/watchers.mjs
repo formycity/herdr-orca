@@ -8,6 +8,7 @@ const opened = new Set();
 const tick = () => new Promise(resolve => setImmediate(resolve));
 let read = async () => ({ repo, branch: "main" });
 const host = {
+  prPlaceKey: (machine, folder) => JSON.stringify([machine ?? null, folder]),
   window: () => ({ active: false, visible: true }),
   readCheckout: (...args) => read(...args),
   watchFolder(path) {
@@ -78,4 +79,13 @@ view.close();
 await tick();
 assert.equal(opened.size, 0);
 assert.equal(view.liveCheckouts.size, 0);
+const key = keyOf("/repo");
+view.frame = { checkouts: new Map([["main", { folder: "/repo" }]]) };
+view.git[key] = { branch: "dev", head: "current" };
+const prs = ["CLOSED", "MERGED", "OPEN"].map(state => ({ state, headRefOid: "old" }));
+prs.push({ state: "MERGED", headRefOid: "current" });
+view.prObserver = { entries: new Map([[key, { branch: "dev", prs }]]) };
+assert.deepEqual(view.checkoutPRs({ id: "main" }), prs.slice(2));
+view.git[key].branch = "other";
+assert.deepEqual(view.checkoutPRs({ id: "main" }), []);
 console.log("共享监听、最后关闭、快速重开、过期查询和卸载清理通过");

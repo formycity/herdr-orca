@@ -115,7 +115,7 @@ class BetterChanges extends View {
   initCommitBox(cx) {
     this.scopeFocus = cx.focus_handle();
     this.fileFilter = InputState.new({ value: "", placeholder: "按文件名筛选" });
-    this.fileFilter.on("change", (_e, cx) => cx.notify());
+    this.fileFilter.on("change", (_e, cx) => { this.filePages = {}; cx.notify(); });
     this.message = "";
     this.messageRevision = 0;
     this.commitMode = "commit";

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 
 const file = readFileSync(process.argv[2] ? join(process.argv[2], "my-worktree", "cleanup.js")
   : new URL("../mods/my-worktree/cleanup.js", import.meta.url));
-const { mergedBranch, checkCleanup, deleteMergedBranch } = await import("data:text/javascript;base64," + file.toString("base64"));
+const { mergedBranch, githubSnapshot, checkCleanup, deleteMergedBranch } = await import("data:text/javascript;base64," + file.toString("base64"));
 const root = mkdtempSync(join(tmpdir(), "herdr-中文 "));
 const git = cwd => args => {
   const p = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -27,7 +27,7 @@ try {
   run(main, "commit", "-m", "base");
   run(main, "worktree", "add", "-b", "feat/task", work);
   run(work, "commit", "--allow-empty", "-m", "one");
-  const target = { branch: "feat/task", head: run(work, "rev-parse", "HEAD") };
+  const target = { folder: run(work, "rev-parse", "--show-toplevel"), branch: "feat/task", head: run(work, "rev-parse", "HEAD") };
   const pr = { headRefName: target.branch, headRefOid: target.head, state: "MERGED", isCrossRepository: false };
   const proof = (data, items) => mergedBranch(data, git(main), async () => items);
   assert.equal(await proof(target, []), false);
@@ -37,6 +37,35 @@ try {
   run(main, "remote", "add", "origin", join(root, "remote.git"));
   run(main, "push", "-u", "origin", "main", target.branch);
   run(main, "remote", "set-head", "origin", "main");
+  const ref = { name: "main", target: { oid: run(main, "rev-parse", "HEAD") } };
+  const repository = { nameWithOwner: "org/repo", defaultBranchRef: ref, pullRequests: { nodes: [pr] } };
+  let calls = 0;
+  const snapshot = data => githubSnapshot("org/repo", data, async args => {
+    calls++;
+    assert.deepEqual(args.slice(0, 2), ["api", "graphql"]);
+    assert.ok(args.includes(data.number ? "number=42" : "branch=feat/task"));
+    return { code: 0, stdout: JSON.stringify({ data: { repository } }) };
+  });
+  const fast = data => mergedBranch(data, args => {
+    assert.ok(!args.includes("ls-remote"));
+    return git(main)(args);
+  }, () => assert.fail("duplicate query"), () => snapshot(data));
+  assert.equal(await fast(target), true);
+  ref.name = target.branch;
+  assert.equal(await fast(target), false);
+  assert.equal(calls, 2);
+  ref.name = "main";
+  const exact = { ...target, number: 42 };
+  repository.pullRequest = { ...pr, number: 42 };
+  assert.equal(await fast(exact), true);
+  for (const change of [{ number: 41 }, { state: "OPEN" }, { isCrossRepository: true }, { headRefOid: "old" }]) {
+    repository.pullRequest = { ...pr, number: 42, ...change };
+    assert.equal(await fast(exact), false);
+  }
+  repository.nameWithOwner = "other/repo";
+  assert.equal(await snapshot(target), null);
+  assert.equal(await mergedBranch(target, git(main), () => [pr], () => snapshot(target)), true);
+  assert.equal(await githubSnapshot("org/repo", target, () => ({ code: 1 })), null);
   assert.equal(await proof(target, []), false);
   assert.equal(await proof(target, [pr]), true);
   run(main, "update-ref", "refs/remotes/origin/main", target.head);
@@ -49,6 +78,15 @@ try {
   assert.equal(await proof({ ...target, branch: "main" }, [{ ...pr, headRefName: "main" }]), false);
   await assert.rejects(checkCleanup(target, git(main)), /主工作区/);
   await checkCleanup(target, git(work));
+  await assert.rejects(checkCleanup({ ...target, branch: "feat/other" }, git(work)), /已变化/);
+  run(main, "worktree", "lock", "--reason", "keep", work);
+  await assert.rejects(checkCleanup(target, git(work)), /已锁定/);
+  run(main, "worktree", "unlock", work);
+  const nested = join(work, "node_modules", "nested");
+  run(main, "worktree", "add", "--detach", nested, "HEAD");
+  await assert.rejects(checkCleanup(target, git(work)), /其他工作区/);
+  assert.ok(existsSync(join(nested, ".git")));
+  run(main, "worktree", "remove", "--", nested);
   writeFileSync(join(main, ".git", "info", "exclude"), ".env\n");
   writeFileSync(join(work, ".env"), "local");
   for (const dir of ["mes/node_modules", "mes/src/.umi"]) {

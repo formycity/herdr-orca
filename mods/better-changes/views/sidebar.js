@@ -36,6 +36,7 @@ const LAYOUTS = [
   { id: "inline", label: "行内", icon: "diff-inline" },
   { id: "split", label: "并排", icon: "diff-split" },
 ];
+const ROWS_PER_PAGE = 80;
 
 export const sidebarMethods = {
   // ── Preferences ───────────────────────────────────────────────────────────
@@ -49,6 +50,7 @@ export const sidebarMethods = {
 
   setView(view, cx) {
     this.view = view;
+    this.filePages = {};
     localStorage.setItem("view", view);
     cx.notify();
   },
@@ -72,6 +74,9 @@ export const sidebarMethods = {
     if (this.mode === "panel-key") return div();
     if (this.mode === "pane-header") return this.renderPaneHeader();
     if (this.mode === "diff") return this.renderDiff();
+    // A space switch can render before the next context poll or before Git returns.
+    if (this.context && !this.isCurrent(this.context))
+      return Panel({ id: "better-changes" }).child(Message("正在加载变更…"));
     return Panel({ id: "better-changes" })
       .child(this.renderHeader())
       .child(
@@ -363,20 +368,30 @@ export const sidebarMethods = {
 
   // A group's files, flat or nested as chosen in the options menu.
   addRows(list, scope, files) {
-    if (this.view === "flat") {
-      for (const file of files) list.child(this.fileRow(file, scope, 0));
-      return;
-    }
     const closed = new Set(
       [...this.closed]
         .filter((key) => key.startsWith(`${scope}:`))
         .map((key) => key.slice(scope.length + 1)),
     );
-    for (const row of fileTree(files, closed))
+    // Bound native element creation even for large generated changesets.
+    const rows = this.view === "flat" ? files : fileTree(files, closed);
+    const pages = Math.ceil(rows.length / ROWS_PER_PAGE);
+    const page = Math.max(0, Math.min(this.filePages[scope] ?? 0, pages - 1));
+    if (pages > 1) {
+      const bar = h_flex().gap(6).justify_center().items_center();
+      const button = (label, to) => TextButton({ id: `page-${scope}-${to}`, label,
+        onClick: cx => { this.filePages[scope] = to; cx.notify(); } });
+      if (page) bar.child(button("上一页", page - 1));
+      bar.child(`${page + 1} / ${pages}`);
+      if (page + 1 < pages) bar.child(button("下一页", page + 1));
+      list.child(bar);
+    }
+    const open = shared("better-changes.selection");
+    for (const row of rows.slice(page * ROWS_PER_PAGE, (page + 1) * ROWS_PER_PAGE))
       list.child(
         row.kind === "folder"
           ? this.folderRow(row, scope, closed.has(row.path))
-          : this.fileRow(row.file, scope, row.depth),
+          : this.fileRow(this.view === "flat" ? row : row.file, scope, row.depth ?? 0, open),
       );
   },
 
@@ -400,7 +415,7 @@ export const sidebarMethods = {
       .child(div().flex_1().min_w(0).truncate().child(row.name));
   },
 
-  fileRow(file, scope, depth) {
+  fileRow(file, scope, depth, open) {
     const t = theme();
     const parts = file.path.split("/");
     const name = parts.pop();
@@ -413,11 +428,10 @@ export const sidebarMethods = {
         : scope === "unstaged"
           ? file.unstagedStatus
           : file.status;
-    const open = shared("better-changes.selection");
     const row = Row({
       id: `file-${scope}-${file.path}`,
       depth,
-      selected: open?.path === file.path && open?.scope === scope,
+      selected: open?.context === this.context && open?.path === file.path && open?.scope === scope,
       onClick: (cx) => this.pick(file, scope, cx),
     }).child(FileIcon({ icons: this.fileIcons, path: `${this.root}/${file.path}`, color: t.muted, t }));
     if (tree) row.child(div().flex_1().min_w(0).truncate().child(name));
