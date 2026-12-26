@@ -104,16 +104,7 @@ export class GitAI {
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(20).font_semibold().child("Git 与 AI"))
         .child(view.button(t, "ai-detect", busy ? "检测中…" : "重新检测", cx => this.detect(cx, true))))
-      .when(!!this.main, el => el.child(h_flex().items_center().gap(12)
-        .child(view.segments(t, "ai-scope", { global: "全局", project: "当前项目" },
-          global ? "global" : "project", (value, cx) => {
-            this.scope = value === "global" ? "global" : pathKey(this.main);
-            this.catalogs.delete("omp");
-            this.discover(cx);
-            cx.notify();
-          }))
-        .when(!global, line => line.child(div().flex_1().truncate().tooltip(this.main)
-          .text_color(t.dim).child(this.main.split("/").pop())))));
+      .child(view.scopePicker(t));
     if (this.failed) return panel.child("检测失败，请检查 Python 和插件安装路径");
     if (!this.tools) return panel.child("正在检测本机 CLI…");
     if (!Object.keys(this.tools).length) return panel.child("未检测到支持的 CLI");

@@ -4,15 +4,15 @@ import { fileURLToPath } from "node:url";
 
 const mods = process.argv[2] || fileURLToPath(new URL("../mods", import.meta.url));
 const portable = readFileSync(process.argv[2] ? mods + "/better-config/portable.js" : mods + "/../portable.js");
-const { python, pathKey, gitAIChoice } = await import("data:text/javascript;base64," + portable.toString("base64"));
+const { python, pathKey, gitAIChoice, portablePath, absolute } = await import("data:text/javascript;base64," + portable.toString("base64"));
 const storage = new Map(), calls = [], pending = [];
 const cx = { notify() {}, spawn: fn => pending.push(fn(cx)) };
 async function drain() {
   while (pending.length) await Promise.all(pending.splice(0));
 }
 const host = {
-  python, pathKey, gitAIChoice, appHome: () => "/herdr",
-  spaces: () => [{ id: "a", active: true }],
+  python, pathKey, gitAIChoice, portablePath, absolute, appHome: () => "/herdr",
+  spaces: () => [{ id: "a", active: true }, { id: "b" }, { id: "c", machine: "remote" }, { id: "d" }],
   shared: key => storage.get(key), setShared: (key, data) => storage.set(key, data),
   localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
   exec: async (_, args) => {
@@ -23,10 +23,22 @@ const host = {
   },
 };
 const launch = readFileSync((process.argv[2] ? mods + "/better-config" : mods + "/..") + "/agent-launch.js", "utf8");
-const source = launch + "\n" + readFileSync(mods + "/better-config/git-ai.js", "utf8");
-const GitAI = Function(...Object.keys(host), source.replace(/^import .*;/gm, "").replaceAll("export ", "")
-  + "\nreturn GitAI")(...Object.values(host));
-storage.set("better-sidebar.space-parents", { a: { key: JSON.stringify([null, "C:/Code/Repo/.git"]) } });
+const source = launch + "\n" + ["git-ai", "projects"].map(f => readFileSync(mods + "/better-config/" + f + ".js", "utf8")).join("\n");
+const { GitAI, projectChoices } = Function(...Object.keys(host), source.replace(/^import .*;/gm, "").replaceAll("export ", "")
+  + "\nreturn { GitAI, projectChoices }")(...Object.values(host));
+storage.set("better-sidebar.space-parents", {
+  a: { key: JSON.stringify([null, "C:/Code/Repo/.git"]), label: "Repo" },
+  b: { key: JSON.stringify([null, "C:/Code/Repo/.git"]), root: "D:/worktree" },
+  c: { key: JSON.stringify(["remote", "/remote/.git"]) },
+  d: { key: JSON.stringify([null, "/code/tools/.git"]), label: "开发工具" },
+});
+storage.set("orca.projects", ["c:\\code\\repo", "D:/Other/Repo", "/code/closed"]);
+assert.deepEqual(projectChoices(""), {
+  "": "全局", "C:/Code/Repo": "Repo（当前） · C:/Code/Repo", "/code/tools": "开发工具",
+  "D:/Other/Repo": "Repo · D:/Other/Repo", "/code/closed": "closed",
+});
+assert.equal(projectChoices("/code/direct")["/code/direct"], "direct");
+console.log("项目列表、工作区去重、同名路径、已关闭项目和远程隔离通过");
 const global = new GitAI();
 assert.equal(global.main, "C:/Code/Repo");
 global.detect(cx);

@@ -2,6 +2,16 @@ import { appHome, exec, shared, setShared } from "herdr";
 import { pathKey, python } from "./portable.js";
 
 const KEY = "orca.agent-args";
+const DEFAULT_CLI = "orca.default-cli";
+
+// Project settings store agent names. An empty name explicitly opens a terminal.
+export function defaultCLI(projectAgent, last = null) {
+  return projectAgent ?? shared(DEFAULT_CLI) ?? last;
+}
+
+export function saveDefaultCLI(name) {
+  setShared(DEFAULT_CLI, name);
+}
 
 // Split a command's arguments, never interpret shell expressions. Backslashes in
 // Windows paths (including UNC prefixes) are literal except before a quote.
@@ -74,8 +84,8 @@ export function normalizeArgs(key, text) {
   return parts.filter(Boolean).join(" ");
 }
 
-export function projectOf(space) {
-  const parent = shared("better-sidebar.space-parents")?.[space?.id];
+export function projectOf(space, parents = shared("better-sidebar.space-parents")) {
+  const parent = parents?.[space?.id];
   if (!parent?.key || space?.machine) return "";
   try {
     return JSON.parse(parent.key)[1].replace(/\\/g, "/").replace(/\/\.git\/?$/, "");

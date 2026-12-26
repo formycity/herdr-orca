@@ -21,7 +21,7 @@ const Config = Function(...Object.keys(host), source.slice(source.indexOf("const
   .replace("export default class", "return class"))(...Object.values(host));
 const cx = { notify() {}, stop_propagation() {} };
 const focus = { focus() {} };
-for (const [id, count] of [["ai-model-message", 9], ["ai-model-branch", 16], ["launch-model", 23], ["ai-model-description", 200]]) {
+for (const [id, count] of [["ai-model-message", 9], ["ai-model-branch", 16], ["project-scope", 14], ["launch-default", 12], ["launch-model", 23], ["ai-model-description", 200]]) {
   const config = new Config();
   let visible, selected = "";
   Object.assign(config, { triggers: new Map([[id, focus]]), menuFocus: focus,

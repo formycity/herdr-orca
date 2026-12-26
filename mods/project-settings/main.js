@@ -44,7 +44,7 @@ export default class ProjectSettings extends View {
       this.f[k].on("change", (_e, cx) => cx.notify());
     }
     this.when = "run"; this.wait = false; this.yamlSetup = null;
-    this.icon = "auto"; this.color = "ansi6"; this.agent = ""; this.saved = false;
+    this.icon = "auto"; this.color = "ansi6"; this.agent = null; this.saved = false;
     this.members = null; // the spaces of this project, found after it's read
     this.confirming = false;
     if (checking()) return;
@@ -92,7 +92,7 @@ export default class ProjectSettings extends View {
 
   fill(s) {
     for (const k of Object.keys(this.f)) this.f[k].set_value(k === "emoji" ? s.icon?.emoji ?? "" : k === "location" ? this.tilde(s[k] ?? "") : s[k] ?? "");
-    this.icon = s.icon?.kind ?? "auto"; this.color = s.icon?.color ?? "ansi6"; this.agent = s.agent ?? "";
+    this.icon = s.icon?.kind ?? "auto"; this.color = s.icon?.color ?? "ansi6"; this.agent = s.agent ?? null;
     this.when = this.machine && s.setupWhen !== "skip" ? "ask" : s.setupWhen ?? "run"; this.wait = Boolean(s.setupWait);
   }
 
@@ -113,7 +113,7 @@ export default class ProjectSettings extends View {
       ...(v("pr_prompt") ? { pr_prompt: v("pr_prompt") } : {}),
       ...(this.when !== "run" ? { setupWhen: this.when } : {}),
       ...(this.wait ? { setupWait: true } : {}),
-      ...(this.agent ? { agent: this.agent } : {}),
+      ...(this.agent != null ? { agent: this.agent } : {}),
     };
     // Editing identity remotely must not change the owner's existing run policy.
     // Any new or changed remote script requires consent on the owner too.
@@ -295,8 +295,8 @@ export default class ProjectSettings extends View {
         .child(this.row(t, "议题分支名", "可使用 {number} 和 {slug}", this.input(t, "ps-issue", this.f.issue_branch)))
         .child(this.hooks(t))
         .child(this.section(t, "启动选项"))
-        .child(this.row(t, "默认智能体", "在新工作区启动", this.pills(t, "ps-agent",
-          [["", "上次使用"], ...this.agents.map((a) => [a.name, a.name])], this.agent, (v) => { this.agent = v; })))
+        .child(this.row(t, "默认 CLI", "在新工作区启动", this.pills(t, "ps-agent",
+          [[null, this.machine ? "上次使用" : "跟随全局"], ["", "仅打开终端"], ...this.agents.map((a) => [a.name, a.name])], this.agent, (v) => { this.agent = v; })))
         .when(!this.machine, el => el.child(this.row(t, "Git 与 AI", "分支命名、提交、PR 与冲突解决",
           this.button(t, "ps-git-ai", "配置…", () => openOverlay({ mod: "better-config", kind: "dialog",
             width: 860, height: 620, props: { gitAIProject: p.main } })))))

@@ -1,7 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
-import { defaults, launchArgv, projectOf, splitArgs } from "./agent-launch.js";
+import { defaultCLI, defaults, launchArgv, projectOf, splitArgs } from "./agent-launch.js";
+import { readProjects } from "./project-store.js";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { theme, spaces, panes, focused, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
+import { theme, spaces, panes, focused, home, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
@@ -42,6 +43,16 @@ export default class NewMenu extends View {
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.edit = props()?.editAgent;
+    if (this.main && !this.edit) {
+      // Resolve project order before enabling numeric shortcuts.
+      this.loadingProject = true;
+      cx.spawn(async next => {
+        const store = await readProjects(null, home()).catch(() => null);
+        this.projectAgent = store?.projects[this.main]?.agent;
+        this.loadingProject = false;
+        next.notify();
+      });
+    }
     if (this.edit) {
       this.args = InputState.new({ value: machine ? "" : defaults(this.edit, this.main), placeholder: "无额外参数" });
       this.args.on("change", (_, cx) => {
@@ -114,12 +125,21 @@ export default class NewMenu extends View {
         .child(button("launch", "启动", (_, cx) => this.launch(a, cx), !!a && !this.error)));
   }
 
+  launchChoices() {
+    if (this.loadingProject) return { installed: [] };
+    const installed = this.agents.filter(a => a.installed);
+    const name = this.space?.machine ? null : defaultCLI(this.projectAgent);
+    const index = installed.findIndex(a => a.name === name);
+    if (index > 0) installed.unshift(installed.splice(index, 1)[0]);
+    return { installed, preferred: index >= 0 ? installed[0] : null };
+  }
+
   render() {
     const t = theme();
     if (this.edit) return this.editor(t);
     const space = this.space;
-    const installed = this.agents.filter(a => a.installed);
-    const choices = [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
+    const { installed, preferred } = this.launchChoices();
+    const choices = this.loadingProject ? [] : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
     return v_flex().min_h(0).w_full().h(Math.min(522, 198 + Math.max(1, choices.length) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e, cx) => {
@@ -133,14 +153,14 @@ export default class NewMenu extends View {
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(choices.map((a, i) => h_flex().items_center().flex_none()
           .child(this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
-            cx => this.launch(a, cx), a.installed ? (i < 9 ? String(i + 1) : "") : "未安装", a.installed, false).flex_1().min_w(0))
+            cx => this.launch(a, cx), a === preferred ? "默认  1" : a.installed ? (i < 9 ? String(i + 1) : "") : "未安装", a.installed, false).flex_1().min_w(0))
           .when(a.installed, line => line.child(div().id("args-" + a.key).w(28).h(28).rounded(7).flex().items_center().justify_center()
             .cursor_pointer().tooltip("本次启动参数").text_color(t.muted).hover(s => s.bg(t.selected).text_color(t.foreground))
             .on_click(() => {
               closeOverlay(props().overlay);
               openOverlay({ mod: "my-new-menu", kind: "dialog", width: 500, height: 188, props: { editAgent: a.key } });
             }).child(svg("mods/better-changes/icons/more.svg").size(16))))))
-        .when(this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "无法读取 CLI 列表" : "正在检测已安装的 CLI…"))))
+        .when(!choices.length, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "无法读取 CLI 列表" : "正在检测已安装的 CLI…"))))
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("project", svg("mods/workspace-chrome/folder-plus.svg").size(14), "新建项目…", () => run("mod.open", { name: "new-project" }), shortcut("mod.open:new-project")))
       .child(this.row("space", div().w(14).child("+"), "新建终端工作区", () => run("space.new", newSpaceArgs(space)), shortcut("space.new")))

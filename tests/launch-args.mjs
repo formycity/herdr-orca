@@ -11,12 +11,21 @@ const agent = { name: "Antigravity", key: "antigravity", installed: true, run: [
 const cx = { notify() {}, spawn(fn) { this.done = fn(this); } };
 const profiles = [];
 let helperCode = 0;
+const disk = {};
 const host = {
   appHome: () => "/herdr",
+  home: () => "C:/Home",
+  readProjects: async () => ({ disk: { ...disk }, projects: { ...disk } }),
+  writeProject: async (on, root, expected, value) => {
+    assert.equal(on, null);
+    if (disk[root] !== expected) throw Error("changed");
+    disk[root] = value;
+  },
+  branches: async () => ({ local: ["main"], base: "main" }), teamScript: async () => null,
   exec: async (_, args) => { profiles.push(args.at(-1)); return { code: helperCode }; },
   shared: k => storage.get(k), setShared: (k, v) => storage.set(k, v),
   spaces: () => [active], props: () => ({}), closeOverlay() {}, View: class {},
-  run: (...a) => runs.push(a), localStorage: { setItem() {} }, place: s => s.folder,
+  run: (...a) => runs.push(a), localStorage: { setItem() {}, getItem: () => "Codex" }, place: s => s.folder,
   window: () => ({ platform: "macos" }), hookEnv: () => [], knownAgents: async () => [agent],
 };
 function load(file, names) {
@@ -24,7 +33,7 @@ function load(file, names) {
   return Function(...Object.keys(host), source + "\nreturn {" + names + "}")(...Object.values(host));
 }
 Object.assign(host, load(bridge + "/portable.js", "pathKey, portablePath, gitBash, python"));
-const api = load(bridge + "/agent-launch.js", "launchArgv,defaults,override,projectOf,splitArgs,saveArgs,normalizeArgs");
+const api = load(bridge + "/agent-launch.js", "launchArgv,defaults,override,projectOf,splitArgs,saveArgs,normalizeArgs,defaultCLI,saveDefaultCLI");
 Object.assign(host, api);
 const { splitArgs, saveArgs, launchArgv, projectOf } = api;
 storage.set("better-sidebar.space-parents", { linked: {key: JSON.stringify([null, "C:/Code/Main/.git"])} });
@@ -86,9 +95,58 @@ host.InputState = { new({ value }) {
   };
 } };
 const { LaunchSettings } = load(mods + "/better-config/launch.js", "LaunchSettings");
-const panel = new LaunchSettings(main, true);
+disk[main] = { base: "dev", setup: "echo ok" };
+const panel = new LaunchSettings(main);
 panel.detect(cx);
 await cx.done;
+const agents = [{ name: "Codex", installed: true }, agent];
+const choose = async (root, on = null) => {
+  const w = Object.assign(new NewWorktree(), { agents, on, setPick() {} });
+  await w.choose({main: root}, cx);
+  assert.equal(w.error, "");
+  return w;
+};
+assert.equal((await choose(main)).agent, "Codex");
+assert.equal(api.defaultCLI(), null);
+panel.scope = "";
+panel.pickDefault(agent.name, cx);
+assert.equal((await choose(main)).agent, agent.name);
+assert.equal((await choose(main, "remote")).agent, "Codex");
+const manual = await choose(main);
+manual.agent = "";
+await manual.choose({main}, cx);
+assert.equal(manual.agent, "");
+await manual.choose({main: "C:/Other"}, cx);
+assert.equal(manual.agent, agent.name);
+menu.agents = agents;
+assert.equal(menu.launchChoices().installed[0], agent);
+assert.equal(agents[0].name, "Codex");
+panel.scope = main;
+panel.pickDefault("Codex", cx);
+await cx.done;
+assert.equal((await choose(main)).agent, "Codex");
+assert.equal((await choose("C:/Other")).agent, agent.name);
+menu.projectAgent = disk[main].agent;
+assert.equal(menu.launchChoices().preferred.name, "Codex");
+panel.pickDefault("", cx);
+await cx.done;
+assert.equal((await choose(main)).agent, "");
+panel.pickDefault(null, cx);
+await cx.done;
+assert.deepEqual(disk[main], { base: "dev", setup: "echo ok" });
+assert.equal((await choose(main)).agent, agent.name);
+disk[main] = { base: "release" };
+panel.pickDefault("Codex", cx);
+await cx.done;
+assert.equal(panel.saveError, main);
+assert.deepEqual(disk[main], { base: "release" });
+api.saveDefaultCLI("uninstalled");
+assert.equal((await choose(main)).agent, "");
+api.saveDefaultCLI("");
+assert.equal((await choose(main)).agent, "");
+api.saveDefaultCLI(null);
+assert.equal((await choose(main)).agent, "Codex");
+console.log("默认 CLI、项目继承、手动切换、终端回退和菜单排序通过");
 const input = panel.fields.get("antigravity").state;
 input.set_value("--effort medium");
 input.fire("submit");

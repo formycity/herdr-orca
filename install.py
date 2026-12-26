@@ -49,6 +49,9 @@ def payload(home, mac):
         yield f"mods/{mod}/conflict-ui.js", (ROOT / "conflict-ui.js").read_bytes()
     for mod in ("my-new-menu", "new-worktree", "better-config"):
         yield f"mods/{mod}/agent-launch.js", (ROOT / "agent-launch.js").read_bytes()
+    for mod in ("my-new-menu", "better-config"):
+        yield f"mods/{mod}/project-store.js", (ROOT / "mods/project-settings/project-store.js").read_bytes()
+    yield "mods/better-config/project-write.js", (ROOT / "mods/project-settings/project-write.js").read_bytes()
     bridge = runtime()
     for mod in BUNDLES:
         yield f"mods/{mod}/portable.js", bridge

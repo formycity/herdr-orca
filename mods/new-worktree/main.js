@@ -1,4 +1,4 @@
-import { launchArgv } from "./agent-launch.js";
+import { defaultCLI, launchArgv } from "./agent-launch.js";
 import { python, gitBash, portablePath, pathKey, gitAIChoice } from "./portable.js";
 // Create worktree: pick a source (a branch, an issue, a PR, or nothing), then edit the
 // branch and space names it prefills. Opens an existing checkout instead of making a second.
@@ -42,7 +42,7 @@ export default class NewWorktree extends View {
     this.github = null; // { prs, issues } once read
     this.settings = DEFAULTS;
     this.agents = [];
-    this.agent = localStorage.getItem("agent");
+    this.agent = "";
     this.handle = cx.focus_handle();
     this.search = this.field_(cx, "", MODES.find((m) => m.id === this.mode).hint, (v, cx) => this.typed(v, cx));
     this.branch = this.field_(cx, "", "分支名", value => { if (value !== this.generated) this.generated = null; });
@@ -51,7 +51,6 @@ export default class NewWorktree extends View {
     if (checking()) return;
     cx.spawn(async (cx) => {
       this.agents = (await knownAgents({ on: this.on }).catch(() => [])).filter((a) => a.installed);
-      if (this.agent == null) this.agent = this.agents.find((a) => /codex/i.test(a.name))?.name ?? "";
       cx.notify();
       await this.load(p.folder, cx);
     });
@@ -107,6 +106,7 @@ export default class NewWorktree extends View {
 
   async choose(project, cx) {
     if (this.busy) return;
+    const keepAgent = this.data && this.project?.main === project?.main;
     this.project = project;
     this.data = null;
     this.github = null;
@@ -138,7 +138,11 @@ export default class NewWorktree extends View {
       return cx.notify();
     }
     this.base = this.own().base || data.base;
-    this.agent = this.own().agent ?? localStorage.getItem("agent") ?? this.agents.find(a => /codex/i.test(a.name))?.name ?? "";
+    if (!keepAgent) {
+      const last = localStorage.getItem("agent");
+      const name = this.on ? this.own().agent ?? last : defaultCLI(this.own().agent, last);
+      this.agent = this.agents.some(a => a.name === name) ? name : "";
+    }
     const yaml = team?.script;
     this.setupScript = [yaml, this.own().setup].filter(Boolean).join("\n") || null;
     // Run by default, skip by default, or ask (no answer yet: Create waits for one).

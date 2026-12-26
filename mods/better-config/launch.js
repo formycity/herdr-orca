@@ -1,27 +1,33 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { knownAgents } from "herdr";
+import { home, knownAgents } from "herdr";
+import { readProjects } from "./project-store.js";
+import { writeProject } from "./project-write.js";
 import { discoverModels } from "./git-ai.js";
 import { launchCLI, launchOptions } from "./launch-options.js";
-import { defaults, normalizeArgs, override, saveArgs, splitArgs } from "./agent-launch.js";
+import { defaultCLI, defaults, normalizeArgs, override, saveArgs, saveDefaultCLI, splitArgs } from "./agent-launch.js";
 
 export const LAUNCH_SECTION = "*launch";
 
 export class LaunchSettings {
-  constructor(main, project) {
-    this.main = main;
-    this.scope = project ? main : "";
+  constructor(target = "") {
+    this.scope = target;
     this.fields = new Map();
     this.catalogs = new Map();
   }
 
   detect(cx) {
-    if (this.busy) return;
+    if (this.busy || this.saving) return;
     this.busy = true;
     cx.notify();
     cx.spawn(async next => {
       try {
-        this.agents = (await knownAgents()).filter(a => a.installed);
+        const [agents, store] = await Promise.all([
+          knownAgents(), readProjects(null, home()).catch(() => null),
+        ]);
+        this.agents = agents.filter(a => a.installed);
+        this.store = store;
+        this.saveError = false;
         this.failed = false;
         this.load();
         this.catalogs.clear();
@@ -30,6 +36,48 @@ export class LaunchSettings {
       this.busy = false;
       next.notify();
     });
+  }
+
+  pickDefault(name, cx) {
+    if (!this.scope) {
+      saveDefaultCLI(name);
+      return cx.notify();
+    }
+    if (!this.store || this.saving || this.busy) return;
+    const { disk, projects } = this.store;
+    const root = this.scope;
+    const value = { ...projects[root] };
+    if (name == null) delete value.agent;
+    else value.agent = name;
+    this.saving = true;
+    this.saveError = false;
+    cx.notify();
+    cx.spawn(async next => {
+      try {
+        await writeProject(null, root, disk[root], value);
+        projects[root] = disk[root] = value;
+      } catch { this.saveError = root; }
+      this.saving = false;
+      next.notify();
+    });
+  }
+
+  defaultRow(view, t) {
+    const row = h_flex().items_center().gap(10)
+      .child(div().flex_1().font_medium().child("默认 CLI"));
+    if (this.scope && !this.store) return row.child(div().text_color(t.ansi1).child("无法读取项目设置"));
+    if (this.scope && (this.saving || this.busy)) return row.child(this.saving ? "保存中…" : "检测中…");
+    const global = defaultCLI();
+    const current = this.scope ? this.store.projects[this.scope]?.agent : global;
+    const choices = {
+      "@inherit": this.scope ? "跟随全局 · " + (global == null ? "上次使用" : global || "仅打开终端") : "上次使用",
+      "": "仅打开终端",
+      ...Object.fromEntries(this.agents.map(a => [a.name, a.name])),
+    };
+    if (current && !Object.hasOwn(choices, current)) choices[current] = current + "（未安装）";
+    if (this.scope === this.saveError) row.child(div().text_color(t.ansi1).child("保存失败，请重新检测"));
+    return row.child(view.dropdown(t, "launch-default", "默认 CLI", choices, current ?? "@inherit",
+      (v, cx) => this.pickDefault(v === "@inherit" ? null : v, cx), 210, 240));
   }
 
   load() {
@@ -70,20 +118,11 @@ export class LaunchSettings {
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(20).font_semibold().child("CLI 启动参数"))
         .child(view.button(t, "launch-detect", this.busy ? "检测中…" : "重新检测", cx => this.detect(cx))))
-      .when(!!this.main, el => el.child(h_flex().items_center().gap(12)
-        .child(view.segments(t, "launch-scope", { global: "全局", project: "当前项目" },
-          this.scope ? "project" : "global", (v, cx) => {
-            this.scope = v === "project" ? this.main : "";
-            view.openMenu = null;
-            this.load();
-            this.catalogs.delete("omp");
-            this.discover(cx);
-            cx.notify();
-          }))
-        .when(!!this.scope, line => line.child(div().flex_1().truncate().tooltip(this.main)
-          .text_color(t.dim).child(this.main.split("/").pop())))));
+      .child(view.scopePicker(t));
     if (this.failed) return panel.child("未能读取 CLI 列表");
-    if (!this.agents?.length) return panel.child(this.busy ? "正在检测本机 CLI…" : "未检测到已安装的 CLI");
+    if (!this.agents) return panel.child("正在检测本机 CLI…");
+    panel.child(this.defaultRow(view, t));
+    if (!this.agents.length) return panel.child("未检测到已安装的 CLI");
     for (const a of this.agents) {
       const field = this.fields.get(a.key);
       const { state, error, saved } = field;

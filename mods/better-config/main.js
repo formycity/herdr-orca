@@ -5,6 +5,8 @@
 // kept in ~/.config/herdr-mods/better-config/, outside every mod, so values an
 // update wiped can be put back.
 import { LaunchSettings, LAUNCH_SECTION } from "./launch.js";
+import { projectChoices } from "./projects.js";
+import { pathKey } from "./portable.js";
 import { GitAI, AI_SECTION, ACTIONS } from "./git-ai.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle, InputState, Input, EditorState, Editor, Select, Popup, Checkbox } from "gpui-base";
@@ -54,7 +56,7 @@ export default class BetterConfig extends View {
     this.loaded = false;
     const target = props()?.gitAIProject;
     this.ai = new GitAI(target);
-    this.launch = new LaunchSettings(this.ai.main, !!target);
+    this.launch = new LaunchSettings(target);
     this.section = props()?.launchArgs ? LAUNCH_SECTION : AI_SECTION;
     if (!checking()) (this.section === LAUNCH_SECTION ? this.launch : this.ai).detect(cx);
     this.inputs = {}; // "mod:key" → { state, focused, shown }
@@ -66,11 +68,12 @@ export default class BetterConfig extends View {
     this.menuFocus = cx.focus_handle();
     this.menuScroll = ScrollHandle.new();
     this.triggers = new Map();
+    this.triggers.set("project-scope", cx.focus_handle());
     for (const action of Object.keys(ACTIONS)) {
       this.triggers.set("ai-tool-" + action, cx.focus_handle());
       this.triggers.set("ai-model-" + action, cx.focus_handle());
     }
-    for (const key of ["model", "effort", "permission"]) this.triggers.set("launch-" + key, cx.focus_handle());
+    for (const key of ["default", "model", "effort", "permission"]) this.triggers.set("launch-" + key, cx.focus_handle());
     this.openMenu = null; // the dropdown that's open
     this.menuIndex = 0;
     cx.spawn(async (cx) => {
@@ -343,6 +346,23 @@ export default class BetterConfig extends View {
       );
   }
 
+  scopePicker(t) {
+    const scope = this.launch.scope;
+    return h_flex().items_center().gap(10)
+      .child(div().font_medium().child("设置范围"))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).when(!!scope, el => el.tooltip(scope).child(scope)))
+      .child(this.dropdown(t, "project-scope", "设置范围", projectChoices(scope), scope, (path, cx) => {
+        this.launch.scope = path;
+        this.ai.main = path;
+        this.ai.scope = path ? pathKey(path) : "global";
+        this.launch.catalogs.delete("omp");
+        this.ai.catalogs.delete("omp");
+        this.launch.load();
+        (this.section === LAUNCH_SECTION ? this.launch : this.ai).discover(cx);
+        cx.notify();
+      }, 210, 400));
+  }
+
   // A dropdown for a choice with too many options for buttons. Arrows, Enter and Esc work in it.
   dropdown(t, id, label, choices, now, onPick, width, popupWidth, color) {
     const focus = this.triggers.get(id);
@@ -454,6 +474,7 @@ export default class BetterConfig extends View {
             .cursor_pointer()
             .role("list_box_option")
             .aria_selected(value === now)
+            .when(id === "project-scope" && !!value, el => el.tooltip(value))
             .when(i === active, (el) => el.aria_active_descendant().bg(t.selected))
             .hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => pick(value, cx))
@@ -997,8 +1018,8 @@ export default class BetterConfig extends View {
       .on_click((_e, cx) => {
         this.section = section;
         this.openMenu = null;
-        if (section === LAUNCH_SECTION && !this.launch.agents) this.launch.detect(cx);
-        if (section === AI_SECTION && !this.ai.tools) this.ai.detect(cx);
+        if (section === LAUNCH_SECTION) this.launch.agents ? this.launch.discover(cx) : this.launch.detect(cx);
+        if (section === AI_SECTION) this.ai.tools ? this.ai.discover(cx) : this.ai.detect(cx);
         this.handle.focus();
         cx.notify();
       })
