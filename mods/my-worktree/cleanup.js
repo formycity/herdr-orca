@@ -46,7 +46,7 @@ export async function checkCleanup(target, git) {
   if (!common || dir === common) throw new Error("不能删除主工作区");
   if (await read("branch", "--show-current") !== target.branch || await read("rev-parse", "HEAD") !== target.head)
     throw new Error("分支或提交已变化，请重新打开删除窗口");
-  const status = await read("--no-optional-locks", "status", "--porcelain", "--ignored=matching", "--untracked-files=normal", "--ignore-submodules=none");
+  const status = await read("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none");
   if (status) throw new Error("请先处理本地文件：" + status.split(/\r?\n/).slice(0, 3).join("、"));
 }
 

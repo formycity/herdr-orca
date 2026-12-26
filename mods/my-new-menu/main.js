@@ -49,7 +49,7 @@ export default class NewMenu extends View {
         catch (e) { this.error = e.message; }
         cx.notify();
       });
-      this.args.on("submit", () => this.launch(this.selected()));
+      this.args.on("submit", (_, cx) => this.launch(this.selected(), cx));
       this.args.focus();
     }
     cx.spawn(async cx => {
@@ -65,18 +65,27 @@ export default class NewMenu extends View {
     const t = theme();
     return h_flex().id(id).h(31).px(9).gap(10).rounded(7).items_center().flex_none()
       .text_color(enabled ? t.foreground : t.dim).when(enabled, el => el.hover(s => s.bg(t.selected)))
-      .on_click(() => { if (enabled) { if (dismiss) closeOverlay(props().overlay); action(); } })
+      .on_click((_, cx) => { if (enabled) { if (dismiss) closeOverlay(props().overlay); action(cx); } })
       .child(icon).child(div().flex_1().child(name)).child(div().text_size(11).text_color(t.dim).child(hint));
   }
   selected() {
     return this.agents.find(a => a.installed && a.key === this.edit);
   }
 
-  launch(a) {
-    if (!a || this.error || spaces().find(s => s.active)?.id !== this.space?.id) return;
-    const argv = launchArgv(a, this.main, this.args?.value() ?? (this.space?.machine ? "" : undefined));
-    closeOverlay(props().overlay);
-    run("tab.new", { name: a.name, space: this.space?.id, argv });
+  launch(a, cx) {
+    if (this.launching || !a || this.error || spaces().find(s => s.active)?.id !== this.space?.id) return;
+    this.launching = true;
+    const once = this.args?.value() ?? (this.space?.machine ? "" : undefined);
+    cx.spawn(async () => {
+      try {
+        const argv = await launchArgv(a, this.main, once);
+        if (spaces().find(s => s.active)?.id !== this.space?.id) return;
+        closeOverlay(props().overlay);
+        run("tab.new", { name: a.name, space: this.space?.id, argv });
+      } finally {
+        this.launching = false;
+      }
+    });
   }
 
   editor(t) {
@@ -102,7 +111,7 @@ export default class NewMenu extends View {
         })))
         .child(div().flex_1())
         .child(button("cancel", "取消", () => closeOverlay(props().overlay)))
-        .child(button("launch", "启动", () => this.launch(a), !!a && !this.error)));
+        .child(button("launch", "启动", (_, cx) => this.launch(a, cx), !!a && !this.error)));
   }
 
   render() {
@@ -113,10 +122,10 @@ export default class NewMenu extends View {
     const choices = [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
     return v_flex().min_h(0).w_full().h(Math.min(522, 198 + Math.max(1, choices.length) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
-      .on_key_down((e) => {
+      .on_key_down((e, cx) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
         const agent = /^[1-9]$/.test(e.key) ? installed[Number(e.key) - 1] : null;
-        if (agent) this.launch(agent);
+        if (agent) this.launch(agent, cx);
       })
       .child(this.row("terminal", svg("icons/shell.svg").size(14), "终端", () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
       .child(this.row("vscode", svg("mods/open-vscode/vscode.svg").size(14), "用 VS Code 打开", () => run("mod.open", { name: "open-vscode" }), shortcut("mod.open:open-vscode"), Boolean(space)))
@@ -124,7 +133,7 @@ export default class NewMenu extends View {
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(choices.map((a, i) => h_flex().items_center().flex_none()
           .child(this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
-            () => this.launch(a), a.installed ? (i < 9 ? String(i + 1) : "") : "未安装", a.installed, false).flex_1().min_w(0))
+            cx => this.launch(a, cx), a.installed ? (i < 9 ? String(i + 1) : "") : "未安装", a.installed, false).flex_1().min_w(0))
           .when(a.installed, line => line.child(div().id("args-" + a.key).w(28).h(28).rounded(7).flex().items_center().justify_center()
             .cursor_pointer().tooltip("本次启动参数").text_color(t.muted).hover(s => s.bg(t.selected).text_color(t.foreground))
             .on_click(() => {

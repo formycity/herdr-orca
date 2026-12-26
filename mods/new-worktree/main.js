@@ -375,7 +375,7 @@ export default class NewWorktree extends View {
       return;
     }
     const agent = this.agents.find((a) => a.name === this.agent);
-    const argv = agent && (this.on ? agent.run : launchArgv(agent, this.project.main));
+    const argv = agent && (this.on ? agent.run : await launchArgv(agent, this.project.main));
     const task = this.task(agent);
     if (task) await this.prefill(task, cx);
     // The setup script (Worktree Hooks in project settings) runs in your login shell ($SHELL -lic),

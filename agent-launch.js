@@ -1,5 +1,5 @@
-import { shared, setShared } from "herdr";
-import { pathKey } from "./portable.js";
+import { appHome, exec, shared, setShared } from "herdr";
+import { pathKey, python } from "./portable.js";
 
 const KEY = "orca.agent-args";
 
@@ -30,30 +30,47 @@ export function splitArgs(text, ranges) {
   return args;
 }
 
-// Interactive Codex accepts a config override, not --model_reasoning_effort.
+const PROFILE = "herdr-orca-effort-";
+const CONFIG = "model_reasoning_effort=";
+
+function effortLevel(value) {
+  return /^[a-z]{1,24}$/.test(value) ? value : null;
+}
+
+// Use a named profile unless the user has already supplied their own.
+// Codex accepts only one --profile, so a custom profile keeps the legacy override.
 // Resolve conflicting spellings in argument order without re-quoting other flags.
 export function normalizeArgs(key, text) {
-  if (key !== "codex" || !text.includes("--model_reasoning_effort")) return text;
+  if (key !== "codex" || (!text.includes("model_reasoning_effort") && !text.includes(PROFILE))) return text;
   const ranges = [];
   const args = splitArgs(text, ranges);
   const parts = [];
-  let pos = 0, effort;
+  let pos = 0, effort, custom = false;
   for (let i = 0; i < args.length && args[i] !== "--"; i++) {
     const start = ranges[i][0];
     const [flag, inline] = args[i].split(/=(.*)/s);
-    const direct = flag === "--model_reasoning_effort";
-    if (!direct && flag !== "-c" && flag !== "--config") continue;
     const value = inline ?? args[i + 1];
-    if (!value || (!direct && !value.startsWith("model_reasoning_effort="))) continue;
-    const level = (direct ? value : value.slice("model_reasoning_effort=".length)).replace(/^"(.*)"$/, "$1");
-    if (!/^[a-z]+$/.test(level)) continue;
+    if (!value) continue;
+    let level;
+    if (flag === "-p" || flag === "--profile") {
+      if (!value.startsWith(PROFILE) || !effortLevel(value.slice(PROFILE.length))) {
+        custom = true;
+        continue;
+      }
+      level = value.slice(PROFILE.length);
+    } else if (flag === "--model_reasoning_effort") {
+      level = value;
+    } else if ((flag === "-c" || flag === "--config") && value.startsWith(CONFIG)) {
+      level = value.slice(CONFIG.length).replace(/^"(.*)"$/, "$1");
+    } else continue;
+    if (!effortLevel(level)) continue;
     if (inline == null) i++;
     parts.push(text.slice(pos, start).trim());
     pos = ranges[i][1];
     effort = level;
   }
   if (!effort) return text;
-  parts.push("-c model_reasoning_effort=" + effort, text.slice(pos).trim());
+  parts.push((custom ? "-c " + CONFIG : "--profile " + PROFILE) + effort, text.slice(pos).trim());
   return parts.filter(Boolean).join(" ");
 }
 
@@ -88,7 +105,22 @@ export function saveArgs(key, main, value) {
   setShared(KEY, all);
 }
 
-export function launchArgv(agent, main, once) {
+export async function launchArgv(agent, main, once) {
   const text = once == null ? defaults(agent.key, main) : normalizeArgs(agent.key, once);
-  return [...agent.run, ...splitArgs(text)];
+  const args = splitArgs(text);
+  if (agent.key === "codex") {
+    const end = args.indexOf("--");
+    const index = args.findIndex((v, i) => v === "--profile" && args[i + 1]?.startsWith(PROFILE));
+    if (index >= 0 && (end < 0 || index < end)) {
+      const level = effortLevel(args[index + 1].slice(PROFILE.length));
+      if (level) {
+        const helper = appHome() + "/mods/better-config/codex_profile.py";
+        const custom = agent.run.some(v => /^(?:-p|--profile)(?:=|$)/.test(v));
+        const ready = !custom && await exec(python, ["-I", "-B", helper, level],
+          { cwd: appHome(), timeout: 5000 }).catch(() => null);
+        if (ready?.code !== 0) args.splice(index, 2, "-c", CONFIG + level);
+      }
+    }
+  }
+  return [...agent.run, ...args];
 }

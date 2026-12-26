@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
-const file = readFileSync(new URL("../mods/my-worktree/cleanup.js", import.meta.url));
+const file = readFileSync(process.argv[2] ? join(process.argv[2], "my-worktree", "cleanup.js")
+  : new URL("../mods/my-worktree/cleanup.js", import.meta.url));
 const { mergedBranch, checkCleanup, deleteMergedBranch } = await import("data:text/javascript;base64," + file.toString("base64"));
 const root = mkdtempSync(join(tmpdir(), "herdr-中文 "));
 const git = cwd => args => {
@@ -21,7 +22,9 @@ try {
   run(root, "init", "-b", "main", main);
   for (const [key, value] of [["user.name", "Test"], ["user.email", "test@example.invalid"], ["commit.gpgsign", "false"]])
     run(main, "config", key, value);
-  run(main, "commit", "--allow-empty", "-m", "base");
+  writeFileSync(join(main, ".gitignore"), "node_modules/\n.umi/\n");
+  run(main, "add", ".gitignore");
+  run(main, "commit", "-m", "base");
   run(main, "worktree", "add", "-b", "feat/task", work);
   run(work, "commit", "--allow-empty", "-m", "one");
   const target = { branch: "feat/task", head: run(work, "rev-parse", "HEAD") };
@@ -48,8 +51,15 @@ try {
   await checkCleanup(target, git(work));
   writeFileSync(join(main, ".git", "info", "exclude"), ".env\n");
   writeFileSync(join(work, ".env"), "local");
-  await assert.rejects(checkCleanup(target, git(work)), /\.env/);
-  rmSync(join(work, ".env"));
+  for (const dir of ["mes/node_modules", "mes/src/.umi"]) {
+    mkdirSync(join(work, dir), { recursive: true });
+    writeFileSync(join(work, dir, "generated.js"), "cache");
+  }
+  assert.match(run(work, "status", "--porcelain", "--ignored=matching"), /!! mes\/node_modules\//);
+  await checkCleanup(target, git(work));
+  writeFileSync(join(work, ".gitignore"), "node_modules/\n.umi/\ndist/\n");
+  await assert.rejects(checkCleanup(target, git(work)), /\.gitignore/);
+  run(work, "restore", ".gitignore");
   writeFileSync(join(work, "new.txt"), "local");
   await assert.rejects(checkCleanup(target, git(work)), /new.txt/);
   run(work, "add", "new.txt");
@@ -61,11 +71,13 @@ try {
   run(main, "merge", "--ff-only", target.branch);
   assert.equal(await proof(next, []), true);
   assert.match(await deleteMergedBranch(next, git(main)), /占用/);
-  run(main, "worktree", "remove", work);
+  await checkCleanup(next, git(work));
+  run(main, "worktree", "remove", "--", work);
+  assert.equal(existsSync(work), false);
   assert.match(await deleteMergedBranch(target, git(main)), /保留/);
   assert.equal(await deleteMergedBranch(next, git(main)), "");
   assert.equal(git(main)(["show-ref", "--verify", "--quiet", "refs/heads/feat/task"]).ok, false);
-  console.log("工作区删除、主分支保护、合并校验和分支变化测试通过");
+  console.log("忽略文件随工作区删除、未提交和未跟踪保护、主分支与合并校验通过");
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

@@ -4,7 +4,7 @@ const LEVELS = { none: "无", off: "关闭", minimal: "最低", low: "低", medi
   xhigh: "极高", max: "最大", ultra: "超高", persistent: "持续" };
 const TOOLS = {
   codex: {
-    effort: "-c model_reasoning_effort=", levels: ["low", "medium", "high", "xhigh"],
+    effort: "--profile herdr-orca-effort-", levels: ["low", "medium", "high", "xhigh"],
     permissions: { "--sandbox read-only": "只读", "--sandbox workspace-write": "工作区可写",
       "--sandbox danger-full-access": "不使用沙箱", "--dangerously-bypass-approvals-and-sandbox": "完全访问" },
     aliases: { "-m": "--model", "-s": "--sandbox", "--config": "-c", "--yolo": "--dangerously-bypass-approvals-and-sandbox" },
@@ -54,6 +54,9 @@ export function launchOptions(cli, text, catalog) {
     if (flag === "--model") {
       key = "model";
       value = val;
+    } else if (cli === "codex" && option.startsWith("-c model_reasoning_effort=")) {
+      key = "effort";
+      value = option.slice("-c model_reasoning_effort=".length);
     } else if (tool.effort && option.startsWith(tool.effort)) {
       key = "effort";
       value = option.slice(tool.effort.length).replace(/^"(.*)"$/, "$1");
@@ -106,7 +109,7 @@ export function launchOptions(cli, text, catalog) {
         pos = to;
       }
       parts.push(text.slice(pos, end).trim(), ...add, text.slice(end).trim());
-      return parts.filter(Boolean).join(" ");
+      return normalizeArgs(cli, parts.filter(Boolean).join(" "));
     } };
   });
 }
